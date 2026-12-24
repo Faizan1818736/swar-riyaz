@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swarriyaz-shell-v1';
+const CACHE_NAME = 'swar-riyaz-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icons/icon.svg'];
 
 self.addEventListener('install', (event) => {

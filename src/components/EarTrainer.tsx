@@ -51,6 +51,7 @@ export const EarTrainer: React.FC = () => {
   const [holdProgress, setHoldProgress] = useState(0); // 0..1
   const [statusText, setStatusText] = useState('Tap "Play Note" to start your ear drill');
   const [revealed, setRevealed] = useState(false);
+  const [blindMode, setBlindMode] = useState(false);
   const [justScored, setJustScored] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [liveCentsToTarget, setLiveCentsToTarget] = useState<number | null>(null);
@@ -341,6 +342,20 @@ export const EarTrainer: React.FC = () => {
 
           <button
             type="button"
+            id="btn-blind-mode-ear"
+            onClick={() => setBlindMode((b) => !b)}
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
+              blindMode
+                ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                : 'border border-white/[0.08] bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {blindMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {blindMode ? 'Reveal Graph' : 'Hide Graph'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => void toggleTanpura()}
             className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
               tanpuraPlaying
@@ -357,6 +372,7 @@ export const EarTrainer: React.FC = () => {
       <PitchGraph
         heightClassName="h-[220px] sm:h-[250px]"
         showZoomControls={false}
+        blindMode={blindMode && !justScored}
         highlightTargetSemi={revealed && hasStarted ? targetSemiPos : null}
         highlightTargetLabel={revealed && hasStarted ? targetSwaraDef.name : null}
       />

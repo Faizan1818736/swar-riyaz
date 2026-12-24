@@ -1,6 +1,7 @@
 import type { MicStatus } from '../types';
 import { TanpuraSynth } from './tanpuraSynth';
 import { ReferenceSynth } from './referenceSynth';
+import { TalaSynth } from './talaSynth';
 import { YinPitchDetector, sensitivityToRmsThreshold } from './pitchDetector';
 
 /**
@@ -12,6 +13,7 @@ class AudioEngine {
   public analyser: AnalyserNode | null = null;
   public readonly tanpura = new TanpuraSynth();
   public readonly reference = new ReferenceSynth();
+  public readonly tala = new TalaSynth();
   public readonly detector = new YinPitchDetector();
 
   private mediaStream: MediaStream | null = null;
@@ -37,6 +39,10 @@ class AudioEngine {
 
   public getMicStatus(): MicStatus {
     return this.micStatus;
+  }
+
+  public getMediaStream(): MediaStream | null {
+    return this.mediaStream;
   }
 
   /**

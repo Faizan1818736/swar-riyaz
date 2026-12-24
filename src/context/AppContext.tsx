@@ -24,6 +24,7 @@ import { audioEngine } from '../audio/audioEngine';
 const SETTINGS_KEY = 'swarriyaz_settings_v1';
 const EAR_STATS_KEY = 'swarriyaz_ear_stats_v1';
 const LESSON_SCORES_KEY = 'swarriyaz_lesson_scores_v1';
+const BREATH_BEST_KEY = 'swarriyaz_best_breath_sec_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   rootSaMidi: DEFAULT_SA_MIDI, // C#3 (Male default)
@@ -37,6 +38,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   referenceMuted: false,
   metronomeEnabled: true,
   zoomSemitones: 18,
+  talaId: 'keherwa',
+  talaBpm: 92,
+  talaVolume: 0.5,
 };
 
 const DEFAULT_EAR_STATS: EarStats = {
@@ -64,6 +68,16 @@ function loadScores(): Record<string, number> {
   }
 }
 
+function loadBestBreath(): number {
+  try {
+    const raw = window.localStorage.getItem(BREATH_BEST_KEY);
+    const val = raw ? parseFloat(raw) : 0;
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export type PitchFrameListener = (sample: PitchSample) => void;
 
 interface AppContextValue {
@@ -79,6 +93,11 @@ interface AppContextValue {
   toggleTanpura: () => Promise<void>;
   startTanpura: () => Promise<void>;
   stopTanpura: () => void;
+  talaPlaying: boolean;
+  talaBeat: number; // 1-indexed active beat (0 when stopped)
+  talaBol: string;
+  toggleTala: () => Promise<void>;
+  stopTala: () => void;
   playReferenceNote: (
     frequency: number,
     durationSec?: number,
@@ -89,6 +108,8 @@ interface AppContextValue {
   earStats: EarStats;
   recordEarHit: () => void;
   resetEarStreak: () => void;
+  bestBreathHoldSec: number;
+  updateBestBreathHold: (seconds: number) => void;
   lessonBestScores: Record<string, number>;
   saveLessonScore: (lessonId: string, score: number) => void;
   pitchHistoryRef: React.MutableRefObject<PitchSample[]>;
@@ -118,9 +139,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadJson<EarStats>(EAR_STATS_KEY, DEFAULT_EAR_STATS)
   );
   const [lessonBestScores, setLessonBestScores] = useState<Record<string, number>>(loadScores);
+  const [bestBreathHoldSec, setBestBreathHoldSec] = useState<number>(loadBestBreath);
   const [micStatus, setMicStatus] = useState<MicStatus>(audioEngine.getMicStatus());
   const [micError, setMicError] = useState<string | null>(null);
   const [tanpuraPlaying, setTanpuraPlaying] = useState(false);
+  const [talaPlaying, setTalaPlaying] = useState(false);
+  const [talaBeat, setTalaBeat] = useState(0);
+  const [talaBol, setTalaBol] = useState('');
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -144,6 +169,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     audioEngine.tanpura.setVolume(settings.tanpuraVolume);
     audioEngine.reference.setVolume(settings.referenceVolume);
     audioEngine.reference.setMuted(settings.referenceMuted);
+    audioEngine.tala.updateConfig(settings.talaId, settings.talaBpm, settings.talaVolume);
   }, [settings, saFreq]);
 
   useEffect(() => {
@@ -162,6 +188,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [lessonBestScores]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BREATH_BEST_KEY, bestBreathHoldSec.toFixed(1));
+    } catch {
+      // Ignore
+    }
+  }, [bestBreathHoldSec]);
+
   // Subscribe to AudioEngine mic status changes
   useEffect(() => {
     return audioEngine.subscribe((status, error) => {
@@ -178,7 +212,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     let rafId = 0;
-    const MAX_HISTORY_MS = 12000;
+    const MAX_HISTORY_MS = 14000;
 
     const tick = (now: number) => {
       const s = settingsRef.current;
@@ -215,7 +249,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const history = pitchHistoryRef.current;
         history.push(sample);
-        // Trim samples older than MAX_HISTORY_MS
         const cutoff = now - MAX_HISTORY_MS;
         while (history.length > 0 && history[0].time < cutoff) {
           history.shift();
@@ -235,6 +268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     return () => {
       audioEngine.tanpura.stop();
+      audioEngine.tala.stop();
     };
   }, []);
 
@@ -279,6 +313,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [startTanpura]);
 
+  const stopTala = useCallback(() => {
+    audioEngine.tala.stop();
+    setTalaPlaying(false);
+    setTalaBeat(0);
+    setTalaBol('');
+  }, []);
+
+  const toggleTala = useCallback(async () => {
+    if (audioEngine.tala.isRunning()) {
+      stopTala();
+    } else {
+      const ctx = await audioEngine.ensureContext();
+      const s = settingsRef.current;
+      audioEngine.tala.start(ctx, s.talaId, s.talaBpm, s.talaVolume, (beat, bol) => {
+        setTalaBeat(beat);
+        setTalaBol(bol);
+      });
+      setTalaPlaying(true);
+    }
+  }, [stopTala]);
+
   const playReferenceNote = useCallback(
     async (
       frequency: number,
@@ -319,6 +374,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   }, []);
 
+  const updateBestBreathHold = useCallback((seconds: number) => {
+    setBestBreathHoldSec((prev) => (seconds > prev ? seconds : prev));
+  }, []);
+
   const saveLessonScore = useCallback((lessonId: string, score: number) => {
     setLessonBestScores((prev) => {
       const existing = prev[lessonId] ?? 0;
@@ -352,12 +411,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleTanpura,
       startTanpura,
       stopTanpura,
+      talaPlaying,
+      talaBeat,
+      talaBol,
+      toggleTala,
+      stopTala,
       playReferenceNote,
       playMetronomeClick,
       playSuccessChime,
       earStats,
       recordEarHit,
       resetEarStreak,
+      bestBreathHoldSec,
+      updateBestBreathHold,
       lessonBestScores,
       saveLessonScore,
       pitchHistoryRef,
@@ -378,12 +444,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleTanpura,
       startTanpura,
       stopTanpura,
+      talaPlaying,
+      talaBeat,
+      talaBol,
+      toggleTala,
+      stopTala,
       playReferenceNote,
       playMetronomeClick,
       playSuccessChime,
       earStats,
       recordEarHit,
       resetEarStreak,
+      bestBreathHoldSec,
+      updateBestBreathHold,
       lessonBestScores,
       saveLessonScore,
       subscribePitch,

@@ -1,4 +1,12 @@
-export type AppTab = 'riyaz' | 'lessons' | 'ear' | 'settings';
+export type AppTab = 'riyaz' | 'lessons' | 'song' | 'ear' | 'settings';
+
+export type TalaId = 'keherwa' | 'teentaal' | 'dadra';
+
+export interface ReferencePitchPoint {
+  timeMs: number; // Song timeline ms
+  frequency: number | null;
+  clarity: number;
+}
 
 export type MicStatus = 'idle' | 'requesting' | 'active' | 'denied' | 'error';
 
@@ -103,6 +111,9 @@ export interface AppSettings {
   referenceMuted: boolean;
   metronomeEnabled: boolean;
   zoomSemitones: number; // Visible vertical span in semitones (10..30)
+  talaId: TalaId;
+  talaBpm: number;
+  talaVolume: number; // 0..1
 }
 
 export interface EarStats {

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { AudioWaveform, BookOpen, Ear, Sliders, Mic } from 'lucide-react';
+import { AudioWaveform, BookOpen, Ear, Sliders, Mic, Music2 } from 'lucide-react';
 import type { AppTab } from './types';
 import { AppProvider, useApp } from './context/AppContext';
 import { FreeRiyazPage } from './pages/FreeRiyazPage';
 import { LessonsPage } from './pages/LessonsPage';
+import { SongPracticePage } from './pages/SongPracticePage';
 import { EarTrainerPage } from './pages/EarTrainerPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { midiToNoteName } from './music/swaras';
@@ -16,13 +17,14 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'riyaz', label: 'Free Riyaz', shortLabel: 'Riyaz', icon: AudioWaveform },
   { id: 'lessons', label: 'Lessons', shortLabel: 'Lessons', icon: BookOpen },
+  { id: 'song', label: 'Song Practice', shortLabel: 'Song', icon: Music2 },
   { id: 'ear', label: 'Ear Training', shortLabel: 'Ear', icon: Ear },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Sliders },
 ];
 
 const AppShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('riyaz');
-  const { settings, micStatus, tanpuraPlaying } = useApp();
+  const { settings, micStatus, tanpuraPlaying, talaPlaying } = useApp();
 
   return (
     <div className="flex min-h-dvh bg-[#090c10] text-slate-100">
@@ -89,14 +91,30 @@ const AppShell: React.FC = () => {
           <div className="mt-2 flex items-center justify-between">
             <span className="text-slate-400">Tanpura</span>
             <span className={tanpuraPlaying ? 'font-medium text-amber-300' : 'text-slate-500'}>
-              {tanpuraPlaying ? (settings.tanpuraPattern === 'sa-pa-sa' ? 'Sa–Pa–Sa' : 'Sa–Ma–Sa') : 'Off'}
+              {tanpuraPlaying
+                ? settings.tanpuraPattern === 'sa-pa-sa'
+                  ? 'Sa–Pa–Sa'
+                  : 'Sa–Ma–Sa'
+                : 'Off'}
             </span>
           </div>
+          <div className="mt-2 flex items-center justify-between">
+            <span className="text-slate-400">Tala</span>
+            <span className={talaPlaying ? 'font-medium capitalize text-emerald-300' : 'text-slate-500'}>
+              {talaPlaying ? `${settings.talaId} · ${settings.talaBpm}` : 'Off'}
+            </span>
+          </div>
+        </div>
+
+        {/* Signature Footer */}
+        <div className="mt-3 flex items-center justify-center gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] text-slate-500">
+          <AudioWaveform className="h-3 w-3 text-amber-400/70" />
+          <span>Crafted by Faizan</span>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex flex-1 flex-col min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact Mobile Top Header */}
         <header className="pt-safe sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.06] bg-[#090c10]/90 px-4 py-2.5 backdrop-blur-md lg:hidden">
           <div className="flex items-center gap-2.5">
@@ -123,17 +141,18 @@ const AppShell: React.FC = () => {
         <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pb-24 pt-4 sm:px-6 sm:pt-6 lg:pb-8">
           {activeTab === 'riyaz' && <FreeRiyazPage />}
           {activeTab === 'lessons' && <LessonsPage />}
+          {activeTab === 'song' && <SongPracticePage />}
           {activeTab === 'ear' && <EarTrainerPage />}
           {activeTab === 'settings' && <SettingsPage />}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar (5 tabs) */}
       <nav
         aria-label="Mobile navigation"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] bg-[#0c1016]/95 backdrop-blur-lg lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-4 px-2 pt-1.5">
+        <div className="mx-auto grid max-w-md grid-cols-5 px-1.5 pt-1.5">
           {NAV_ITEMS.map(({ id, shortLabel, icon: Icon }) => {
             const active = activeTab === id;
             return (
@@ -146,11 +165,11 @@ const AppShell: React.FC = () => {
                 }`}
               >
                 <div
-                  className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                  className={`flex h-7 w-10 items-center justify-center rounded-full transition ${
                     active ? 'bg-amber-500/15' : ''
                   }`}
                 >
-                  <Icon className="h-4.5 w-4.5" />
+                  <Icon className="h-4 w-4" />
                 </div>
                 <span className="text-[10px] font-semibold leading-none">{shortLabel}</span>
               </button>

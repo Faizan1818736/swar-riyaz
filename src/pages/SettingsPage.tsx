@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { SlidersHorizontal, Waves, Smartphone } from 'lucide-react';
+import { SlidersHorizontal, Waves, Smartphone, AudioWaveform } from 'lucide-react';
 import { ALL_SA_OPTIONS, midiToNoteName } from '../music/swaras';
 import { sensitivityToRmsThreshold } from '../audio/pitchDetector';
 import { useApp } from '../context/AppContext';
@@ -217,6 +217,12 @@ export const SettingsPage: React.FC = () => {
           Use &ldquo;Add to Home Screen&rdquo; to install SwarRiyaz like a native app.
         </p>
       </div>
+
+      {/* Signature Footer */}
+      <footer className="flex items-center justify-center gap-2 pt-2 pb-1 text-xs text-slate-500">
+        <AudioWaveform className="h-3.5 w-3.5 text-amber-400/75" />
+        <span>Crafted by Faizan</span>
+      </footer>
     </div>
   );
 };

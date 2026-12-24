@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
-import type { PitchSample, ScaleMode, TuningSystem } from '../types';
+import { ZoomIn, ZoomOut, EyeOff } from 'lucide-react';
+import type { PitchSample, ReferencePitchPoint, ScaleMode, TuningSystem } from '../types';
 import {
   getGridSwaraLines,
   getPitchZone,
   getSemitonesFromSa,
   getSwaraFrequency,
 } from '../music/swaras';
+import { getReferencePitchAtTime } from '../audio/pitchExtractor';
 import { useApp } from '../context/AppContext';
 import { SwaraGlyph } from './SwaraGlyph';
 
@@ -28,6 +29,12 @@ interface PitchGraphProps {
   lessonTimeMs?: number | null;
   /** Whether to lock target block rendering to lesson timeline */
   isLessonPlaying?: boolean;
+  /** Optional extracted reference singer pitch curve (Song Practice) */
+  referenceCurve?: ReferencePitchPoint[] | null;
+  /** Live mutable ref holding current song playback time in ms for 60fps sync */
+  referenceTimeMsRef?: React.MutableRefObject<number>;
+  /** Hide live pitch trace and readout for ear-only practice (Blind Mode) */
+  blindMode?: boolean;
   /** Height class for responsive canvas container */
   heightClassName?: string;
   /** Show top zoom buttons */
@@ -40,13 +47,16 @@ interface PitchGraphProps {
 }
 
 const TIME_WINDOW_MS = 6500; // Visible horizontal window scrolling right -> left
-const PLAYHEAD_RATIO = 0.72; // In free riyaz, live cursor sits at 72% across width; in lessons at 34%
+const PLAYHEAD_RATIO = 0.72; // In free riyaz, live cursor sits at 72% across width; in lessons/songs at 34%
 
 export const PitchGraph: React.FC<PitchGraphProps> = ({
   scaleModeOverride,
   targetBlocks,
   lessonTimeMs = null,
   isLessonPlaying = false,
+  referenceCurve = null,
+  referenceTimeMsRef,
+  blindMode = false,
   heightClassName = 'h-[320px] sm:h-[380px] lg:h-[440px]',
   showZoomControls = true,
   showHud = true,
@@ -77,6 +87,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     targetBlocks,
     lessonTimeMs,
     isLessonPlaying,
+    referenceCurve,
+    referenceTimeMsRef,
+    blindMode,
     micStatus,
     highlightTargetSemi,
     highlightTargetLabel,
@@ -90,6 +103,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     targetBlocks,
     lessonTimeMs,
     isLessonPlaying,
+    referenceCurve,
+    referenceTimeMsRef,
+    blindMode,
     micStatus,
     highlightTargetSemi,
     highlightTargetLabel,
@@ -132,10 +148,12 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       const labelGutter = 46;
       const plotW = Math.max(100, width - labelGutter);
       const isLessonMode = Boolean(p.targetBlocks && p.targetBlocks.length > 0 && p.lessonTimeMs !== null);
-      const playheadX = labelGutter + plotW * (isLessonMode ? 0.34 : PLAYHEAD_RATIO);
+      const isSongMode = Boolean(p.referenceCurve && p.referenceCurve.length > 0 && p.referenceTimeMsRef);
+      const refTimeMs = isSongMode && p.referenceTimeMsRef ? p.referenceTimeMsRef.current : 0;
+      const playheadX = labelGutter + plotW * (isLessonMode || isSongMode ? 0.34 : PLAYHEAD_RATIO);
       const pixelsPerMs = plotW / TIME_WINDOW_MS;
 
-      // Auto-center Y-axis softly around singer's active pitch or active target block
+      // Auto-center Y-axis softly around singer's active pitch, active target block, or reference song line
       let desiredCenter = viewCenterRef.current;
       const latest: PitchSample | undefined = history[history.length - 1];
       if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null) {
@@ -144,8 +162,18 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         );
         if (activeBlock) {
           desiredCenter = activeBlock.octave * 12 + activeBlock.semitone;
-          // Keep closer to middle of Madhya octave if span is large
           desiredCenter = Math.max(2, Math.min(11, desiredCenter));
+        }
+      } else if (isSongMode && p.referenceCurve) {
+        const activeRef = getReferencePitchAtTime(p.referenceCurve, refTimeMs);
+        if (activeRef && activeRef.frequency !== null) {
+          const refSemi = getSemitonesFromSa(activeRef.frequency, p.saFreq);
+          const margin = spanSemi * 0.25;
+          if (refSemi > viewCenterRef.current + spanSemi / 2 - margin) {
+            desiredCenter = refSemi - (spanSemi / 2 - margin);
+          } else if (refSemi < viewCenterRef.current - spanSemi / 2 + margin) {
+            desiredCenter = refSemi + (spanSemi / 2 - margin);
+          }
         }
       } else if (latest && latest.semitonesFromSa !== null && now - latest.time < 600) {
         const sVal = latest.semitonesFromSa;
@@ -319,6 +347,61 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.restore();
       }
 
+      // Draw extracted reference singer pitch curve (Song Practice cyan/gold guide line)
+      if (isSongMode && p.referenceCurve && p.referenceCurve.length > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(labelGutter, 0, plotW, height);
+        ctx.clip();
+
+        const curve = p.referenceCurve;
+        const leftTime = refTimeMs - (playheadX - labelGutter) / pixelsPerMs - 100;
+        const rightTime = refTimeMs + (width - playheadX) / pixelsPerMs + 100;
+
+        // Binary search start index
+        let lo = 0;
+        let hi = curve.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (curve[mid].timeMs < leftTime) lo = mid + 1;
+          else hi = mid;
+        }
+        const startIdx = Math.max(1, lo);
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = startIdx; i < curve.length; i++) {
+          const prev = curve[i - 1];
+          const curr = curve[i];
+          if (prev.timeMs > rightTime) break;
+          if (
+            prev.frequency === null ||
+            curr.frequency === null ||
+            curr.timeMs - prev.timeMs > 90
+          ) {
+            continue;
+          }
+
+          const x1 = playheadX + (prev.timeMs - refTimeMs) * pixelsPerMs;
+          const x2 = playheadX + (curr.timeMs - refTimeMs) * pixelsPerMs;
+          const y1 = semiToY(getSemitonesFromSa(prev.frequency, p.saFreq));
+          const y2 = semiToY(getSemitonesFromSa(curr.frequency, p.saFreq));
+
+          const isPast = curr.timeMs < refTimeMs;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = isPast
+            ? 'rgba(56, 189, 248, 0.36)' // faded sky-cyan for sung portion
+            : 'rgba(56, 189, 248, 0.78)'; // bright cyan upcoming guide line
+          ctx.lineWidth = isPast ? 3.5 : 4.2;
+          ctx.shadowColor = isPast ? 'transparent' : 'rgba(56, 189, 248, 0.45)';
+          ctx.shadowBlur = isPast ? 0 : 8;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Gutter divider line
       ctx.beginPath();
       ctx.moveTo(labelGutter, 0);
@@ -331,94 +414,100 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.beginPath();
       ctx.moveTo(playheadX, 0);
       ctx.lineTo(playheadX, height);
-      ctx.strokeStyle = isLessonMode
+      ctx.strokeStyle = isLessonMode || isSongMode
         ? 'rgba(251, 191, 36, 0.55)'
         : 'rgba(245, 158, 11, 0.25)';
-      ctx.lineWidth = isLessonMode ? 1.5 : 1;
-      ctx.setLineDash(isLessonMode ? [] : [4, 4]);
+      ctx.lineWidth = isLessonMode || isSongMode ? 1.5 : 1;
+      ctx.setLineDash(isLessonMode || isSongMode ? [] : [4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Draw glowing pitch trace clipped to plot region
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(labelGutter, 0, plotW, height);
-      ctx.clip();
+      // Draw glowing pitch trace clipped to plot region (hidden while Blind Mode is active)
+      if (!p.blindMode) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(labelGutter, 0, plotW, height);
+        ctx.clip();
 
-      const timeRef = now;
-      for (let i = 1; i < history.length; i++) {
-        const prev = history[i - 1];
-        const curr = history[i];
-        if (
-          prev.semitonesFromSa === null ||
-          curr.semitonesFromSa === null ||
-          curr.time - prev.time > 140
-        ) {
-          continue;
-        }
-
-        const x1 = playheadX - (timeRef - prev.time) * pixelsPerMs;
-        const x2 = playheadX - (timeRef - curr.time) * pixelsPerMs;
-        if (x2 < labelGutter - 20 || x1 > width + 20) continue;
-
-        const y1 = semiToY(prev.semitonesFromSa);
-        const y2 = semiToY(curr.semitonesFromSa);
-
-        // If in lesson mode with an active target block at this time, measure cents against target!
-        let evalAbsCents = curr.centsOffset !== null ? Math.abs(curr.centsOffset) : 100;
-        if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null && curr.frequency) {
-          const sampleLessonTime = p.lessonTimeMs - (timeRef - curr.time);
-          const block = p.targetBlocks.find(
-            (b) => sampleLessonTime >= b.startMs && sampleLessonTime <= b.endMs
-          );
-          if (block) {
-            const targetFreq = getSwaraFrequency(
-              block.semitone,
-              block.octave,
-              p.saFreq,
-              p.tuningSystem
-            );
-            evalAbsCents = Math.abs(1200 * Math.log2(curr.frequency / targetFreq));
+        const timeRef = now;
+        for (let i = 1; i < history.length; i++) {
+          const prev = history[i - 1];
+          const curr = history[i];
+          if (
+            prev.semitonesFromSa === null ||
+            curr.semitonesFromSa === null ||
+            curr.time - prev.time > 140
+          ) {
+            continue;
           }
+
+          const x1 = playheadX - (timeRef - prev.time) * pixelsPerMs;
+          const x2 = playheadX - (timeRef - curr.time) * pixelsPerMs;
+          if (x2 < labelGutter - 20 || x1 > width + 20) continue;
+
+          const y1 = semiToY(prev.semitonesFromSa);
+          const y2 = semiToY(curr.semitonesFromSa);
+
+          let evalAbsCents = curr.centsOffset !== null ? Math.abs(curr.centsOffset) : 100;
+          if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null && curr.frequency) {
+            const sampleLessonTime = p.lessonTimeMs - (timeRef - curr.time);
+            const block = p.targetBlocks.find(
+              (b) => sampleLessonTime >= b.startMs && sampleLessonTime <= b.endMs
+            );
+            if (block) {
+              const targetFreq = getSwaraFrequency(
+                block.semitone,
+                block.octave,
+                p.saFreq,
+                p.tuningSystem
+              );
+              evalAbsCents = Math.abs(1200 * Math.log2(curr.frequency / targetFreq));
+            }
+          } else if (isSongMode && p.referenceCurve && curr.frequency) {
+            const sampleSongTime = refTimeMs - (timeRef - curr.time);
+            const refPt = getReferencePitchAtTime(p.referenceCurve, sampleSongTime);
+            if (refPt && refPt.frequency !== null) {
+              evalAbsCents = Math.abs(1200 * Math.log2(curr.frequency / refPt.frequency));
+            }
+          }
+
+          const zone = getPitchZone(evalAbsCents);
+
+          const ageRatio = Math.max(0, Math.min(1, (x2 - labelGutter) / (plotW * 0.25)));
+          ctx.globalAlpha = 0.28 + 0.72 * ageRatio;
+
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = zone.color;
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          ctx.shadowColor = zone.glow;
+          ctx.shadowBlur = 10;
+          ctx.stroke();
         }
 
-        const zone = getPitchZone(evalAbsCents);
+        // Draw live glowing head dot at playhead
+        if (latest && latest.semitonesFromSa !== null && now - latest.time < 180) {
+          const yHead = semiToY(latest.semitonesFromSa);
+          const zone = getPitchZone(Math.abs(latest.centsOffset ?? 100));
+          ctx.globalAlpha = 1;
+          ctx.shadowColor = zone.glow;
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = zone.color;
+          ctx.beginPath();
+          ctx.arc(playheadX, yHead, 6.5, 0, Math.PI * 2);
+          ctx.fill();
 
-        // Fade slightly toward the far left edge
-        const ageRatio = Math.max(0, Math.min(1, (x2 - labelGutter) / (plotW * 0.25)));
-        ctx.globalAlpha = 0.28 + 0.72 * ageRatio;
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(playheadX, yHead, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.strokeStyle = zone.color;
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = 'round';
-        ctx.shadowColor = zone.glow;
-        ctx.shadowBlur = 10;
-        ctx.stroke();
+        ctx.restore();
       }
-
-      // Draw live glowing head dot at playhead
-      if (latest && latest.semitonesFromSa !== null && now - latest.time < 180) {
-        const yHead = semiToY(latest.semitonesFromSa);
-        const zone = getPitchZone(Math.abs(latest.centsOffset ?? 100));
-        ctx.globalAlpha = 1;
-        ctx.shadowColor = zone.glow;
-        ctx.shadowBlur = 18;
-        ctx.fillStyle = zone.color;
-        ctx.beginPath();
-        ctx.arc(playheadX, yHead, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(playheadX, yHead, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
 
       // Throttled live HUD DOM update (~20 Hz) for ultra-smooth zero-re-render performance
       if (showHud && now - lastHudUpdate > 50) {
@@ -426,7 +515,29 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         const isActiveSample =
           latest && latest.frequency !== null && latest.nearestSwara !== null && now - latest.time < 220;
 
-        if (isActiveSample && latest.nearestSwara && latest.frequency !== null) {
+        if (p.blindMode) {
+          if (hudSwaraRef.current) {
+            hudSwaraRef.current.textContent = '•';
+            hudSwaraRef.current.style.color = '#94a3b8';
+          }
+          if (hudOctaveDotTopRef.current) hudOctaveDotTopRef.current.style.opacity = '0';
+          if (hudOctaveDotBottomRef.current) hudOctaveDotBottomRef.current.style.opacity = '0';
+          if (hudNameRef.current) hudNameRef.current.textContent = 'Blind Mode active';
+          if (hudFreqRef.current) hudFreqRef.current.textContent = 'Hidden';
+          if (hudCentsRef.current) {
+            hudCentsRef.current.textContent = '—';
+            hudCentsRef.current.style.color = '#64748b';
+          }
+          if (hudZoneRef.current) {
+            hudZoneRef.current.textContent = 'Sing by ear';
+            hudZoneRef.current.style.color = '#fbbf24';
+          }
+          if (hudNeedleRef.current) {
+            hudNeedleRef.current.style.left = '50%';
+            hudNeedleRef.current.style.backgroundColor = '#475569';
+            hudNeedleRef.current.style.opacity = '0.35';
+          }
+        } else if (isActiveSample && latest.nearestSwara && latest.frequency !== null) {
           const sw = latest.nearestSwara;
           const cents = Math.round(sw.centsOffset);
           const zone = getPitchZone(Math.abs(cents));
@@ -606,6 +717,11 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
         {/* Tiny color legend */}
         <div className="pointer-events-none absolute bottom-2 right-2.5 flex items-center gap-2.5 rounded-full border border-white/[0.06] bg-[#0b0f15]/75 px-2.5 py-1 text-[10px] font-medium text-slate-400 backdrop-blur-sm">
+          {referenceCurve && referenceCurve.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-sky-300">
+              <span className="h-1.5 w-2.5 rounded-full bg-sky-400/80" /> Original
+            </span>
+          )}
           <span className="inline-flex items-center gap-1">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> ±15¢
           </span>
@@ -616,6 +732,19 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             <span className="h-1.5 w-1.5 rounded-full bg-rose-400" /> &gt;35¢
           </span>
         </div>
+
+        {/* Blind Mode veil overlay */}
+        {blindMode && micStatus === 'active' && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center pl-10">
+            <div className="flex flex-col items-center gap-2 rounded-2xl border border-amber-500/25 bg-[#0b0f15]/85 px-5 py-3.5 text-center backdrop-blur-md">
+              <EyeOff className="h-5 w-5 text-amber-400" />
+              <p className="text-xs font-semibold text-amber-200">Blind Mode — Sing by Ear</p>
+              <p className="text-[11px] text-slate-400">
+                Your pitch is still recording. Unhide to check your trace!
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Floating helper when mic isn't started yet */}
         {micStatus === 'idle' && (
