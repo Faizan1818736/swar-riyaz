@@ -1,0 +1,100 @@
+name: Build Android APK & OTA Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Compute Bundle ID
+        id: meta
+        shell: bash
+        run: |
+          BUNDLE_ID="ota-${{ github.run_number }}-${GITHUB_SHA::7}"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "BUNDLE_ID=$BUNDLE_ID" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build web app & verify offline ONNX/WASM assets
+        shell: bash
+        run: |
+          VITE_BUNDLE_ID="$BUNDLE_ID" npm run build
+          test -d dist/ort
+          test -f dist/models/swiftf0.onnx
+          ls -lh dist/ort/ dist/models/swiftf0.onnx
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Package OTA bundle (dist.zip) and version.json
+        shell: bash
+        run: |
+          (cd dist && zip -r ../dist.zip .)
+          cat <<EOF > version.json
+          {
+            "bundleId": "$BUNDLE_ID",
+            "url": "https://github.com/${{ github.repository }}/releases/download/$BUNDLE_ID/dist.zip"
+          }
+          EOF
+          cat version.json
+
+      - name: Ensure Android SDK Platform 36 & Build Tools
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            if [ ! -d "$SDK_DIR/platforms/android-36" ] || [ ! -d "$SDK_DIR/build-tools/36.0.0" ]; then
+              yes | "$SDKMANAGER" --licenses > /dev/null || true
+              "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+            fi
+          fi
+
+      - name: Build Debug APK
+        working-directory: android
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Publish GitHub Release (APK + OTA Bundle)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.bundle_id }}
+          name: SwarRiyaz ${{ steps.meta.outputs.bundle_id }}
+          make_latest: 'true'
+          files: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            dist.zip
+            version.json

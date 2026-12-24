@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AudioWaveform, BookOpen, Ear, Sliders, Mic, Music2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AudioWaveform, BookOpen, Ear, Sliders, Mic, Music2, RefreshCw, X } from 'lucide-react';
 import type { AppTab } from './types';
 import { AppProvider, useApp } from './context/AppContext';
 import { FreeRiyazPage } from './pages/FreeRiyazPage';
@@ -8,6 +8,7 @@ import { SongPracticePage } from './pages/SongPracticePage';
 import { EarTrainerPage } from './pages/EarTrainerPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { midiToNoteName } from './music/swaras';
+import { applyOtaUpdate, checkForOtaUpdate, initLiveUpdate } from './services/otaUpdater';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -24,7 +25,22 @@ const NAV_ITEMS: Array<{
 
 const AppShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('riyaz');
+  const [otaReady, setOtaReady] = useState(false);
   const { settings, micStatus, tanpuraPlaying, talaPlaying } = useApp();
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await initLiveUpdate();
+      const hasUpdate = await checkForOtaUpdate();
+      if (active && hasUpdate) {
+        setOtaReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="flex min-h-dvh bg-[#090c10] text-slate-100">
@@ -139,6 +155,27 @@ const AppShell: React.FC = () => {
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pb-24 pt-4 sm:px-6 sm:pt-6 lg:pb-8">
+          {otaReady && (
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
+              <button
+                type="button"
+                id="btn-ota-restart"
+                onClick={() => void applyOtaUpdate()}
+                className="flex flex-1 items-center gap-2 text-left font-semibold transition hover:text-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                <span>Update ready — Tap to restart</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => setOtaReady(false)}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-emerald-300/80 transition hover:bg-emerald-500/20 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {activeTab === 'riyaz' && <FreeRiyazPage />}
           {activeTab === 'lessons' && <LessonsPage />}
           {activeTab === 'song' && <SongPracticePage />}
