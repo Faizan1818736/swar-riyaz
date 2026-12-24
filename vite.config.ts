@@ -6,6 +6,9 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), basicSsl()],
+  optimizeDeps: {
+    exclude: ['onnxruntime-web'],
+  },
   server: {
     host: true,
     port: 5173,

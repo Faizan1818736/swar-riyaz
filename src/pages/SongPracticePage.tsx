@@ -13,6 +13,9 @@ import {
   Music,
   Mic,
   Check,
+  ExternalLink,
+  Cpu,
+  Zap,
 } from 'lucide-react';
 import type { PitchSample, ReferencePitchPoint } from '../types';
 import { audioEngine } from '../audio/audioEngine';
@@ -22,12 +25,14 @@ import {
   getReferencePitchAtTime,
   type DetectedSaResult,
 } from '../audio/pitchExtractor';
+import { extractPitchWithSwiftF0 } from '../services/swiftF0Extractor';
 import { getCentsDifference, midiToNoteName } from '../music/swaras';
 import { useApp } from '../context/AppContext';
 import { PitchGraph } from '../components/PitchGraph';
 import { MicStatusBanner } from '../components/MicStatusBanner';
 import { RecorderControl } from '../components/RecorderControl';
 
+type PitchEngineMode = 'swiftf0' | 'yin';
 type SpeedOption = 0.6 | 0.75 | 0.9 | 1.0;
 const SPEED_OPTIONS: SpeedOption[] = [0.6, 0.75, 0.9, 1.0];
 
@@ -78,6 +83,8 @@ export const SongPracticePage: React.FC = () => {
   const [loopB, setLoopB] = useState<number | null>(null);
 
   // Offline pitch extraction state
+  const [pitchEngine, setPitchEngine] = useState<PitchEngineMode>('swiftf0');
+  const [activeEngineLabel, setActiveEngineLabel] = useState<string>('SwiftF0 AI');
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -234,58 +241,93 @@ export const SongPracticePage: React.FC = () => {
     }
   }, [speed, vocalUrl, bgUrl]);
 
-  // Offline pitch curve scan helper
-  const runExtraction = useCallback(async (buffer: AudioBuffer, useVocalFilter: boolean) => {
-    scanAbortRef.current?.abort();
-    const controller = new AbortController();
-    scanAbortRef.current = controller;
+  // Offline pitch curve scan helper (SwiftF0 AI default with silent fallback to Fast YIN)
+  const runExtraction = useCallback(
+    async (
+      buffer: AudioBuffer,
+      useVocalFilter: boolean,
+      engine: PitchEngineMode = pitchEngine
+    ) => {
+      scanAbortRef.current?.abort();
+      const controller = new AbortController();
+      scanAbortRef.current = controller;
 
-    setIsScanning(true);
-    setScanProgress(0);
-    setScanError(null);
-    setSaApplied(false);
+      setIsScanning(true);
+      setScanProgress(0);
+      setScanError(null);
+      setSaApplied(false);
 
-    try {
-      const rawCurve = await extractPitchCurve(buffer, {
-        vocalFilter: useVocalFilter,
-        hopMs: 25,
-        signal: controller.signal,
-        onProgress: (p) => setScanProgress(p),
-      });
-      if (controller.signal.aborted) return;
+      const runYin = async (label: string) => {
+        setActiveEngineLabel(label);
+        const rawCurve = await extractPitchCurve(buffer, {
+          vocalFilter: useVocalFilter,
+          hopMs: 25,
+          signal: controller.signal,
+          onProgress: (p) => setScanProgress(p),
+        });
+        if (controller.signal.aborted) return null;
 
-      // Discard low-confidence frames and apply a 5-point median filter to remove octave glitches
-      const filteredCurve: ReferencePitchPoint[] = rawCurve.map((pt) =>
-        pt.frequency !== null && pt.clarity >= 0.72
-          ? pt
-          : { ...pt, frequency: null }
-      );
-      const smoothedCurve: ReferencePitchPoint[] = filteredCurve.map((pt, idx) => {
-        if (pt.frequency === null) return pt;
-        const win: number[] = [];
-        for (let k = Math.max(0, idx - 2); k <= Math.min(filteredCurve.length - 1, idx + 2); k++) {
-          const f = filteredCurve[k].frequency;
-          if (f !== null) win.push(f);
+        // Discard low-confidence frames and apply a 5-point median filter to remove octave glitches
+        const filteredCurve: ReferencePitchPoint[] = rawCurve.map((pt) =>
+          pt.frequency !== null && pt.clarity >= 0.72 ? pt : { ...pt, frequency: null }
+        );
+        return filteredCurve.map((pt, idx) => {
+          if (pt.frequency === null) return pt;
+          const win: number[] = [];
+          for (let k = Math.max(0, idx - 2); k <= Math.min(filteredCurve.length - 1, idx + 2); k++) {
+            const f = filteredCurve[k].frequency;
+            if (f !== null) win.push(f);
+          }
+          if (win.length === 0) return { ...pt, frequency: null };
+          win.sort((a, b) => a - b);
+          return { ...pt, frequency: win[Math.floor(win.length / 2)] };
+        });
+      };
+
+      try {
+        let finalCurve: ReferencePitchPoint[] | null = null;
+
+        if (engine === 'swiftf0') {
+          try {
+            setActiveEngineLabel('SwiftF0 AI');
+            finalCurve = await extractPitchWithSwiftF0(buffer, {
+              signal: controller.signal,
+              onProgress: (p) => setScanProgress(p),
+            });
+          } catch {
+            // Silent fallback to existing YIN extractor if WASM/ONNX fails to initialize or run
+            if (controller.signal.aborted) return;
+            setScanProgress(0);
+            finalCurve = await runYin('Fast YIN');
+          }
+        } else {
+          finalCurve = await runYin(useVocalFilter ? 'Fast YIN (300–3400 Hz)' : 'Fast YIN');
         }
-        if (win.length === 0) return { ...pt, frequency: null };
-        win.sort((a, b) => a - b);
-        const medianFreq = win[Math.floor(win.length / 2)];
-        return { ...pt, frequency: medianFreq };
-      });
 
-      setReferenceCurve(smoothedCurve);
-      const detected = detectRootSaFromCurve(smoothedCurve);
-      setDetectedSa(detected);
-      matchStatsRef.current = { hits: 0, total: 0 };
-      setMatchAccuracy(null);
-    } catch {
-      if (!controller.signal.aborted) {
-        setScanError('Could not extract pitch from this audio file.');
+        if (controller.signal.aborted || !finalCurve) return;
+
+        setReferenceCurve(finalCurve);
+        const detected = detectRootSaFromCurve(finalCurve);
+        setDetectedSa(detected);
+        matchStatsRef.current = { hits: 0, total: 0 };
+        setMatchAccuracy(null);
+      } catch {
+        if (!controller.signal.aborted) {
+          setScanError('Could not extract pitch from this audio file.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setIsScanning(false);
       }
-    } finally {
-      if (!controller.signal.aborted) setIsScanning(false);
+    },
+    [pitchEngine]
+  );
+
+  const handleEngineChange = (nextEngine: PitchEngineMode) => {
+    setPitchEngine(nextEngine);
+    if (rawVocalBufferRef.current) {
+      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, nextEngine);
     }
-  }, []);
+  };
 
   const handleVocalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -581,6 +623,53 @@ export const SongPracticePage: React.FC = () => {
 
       <MicStatusBanner compact />
 
+      {/* Pitch Engine Toggle + Stem Splitter Link */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Pitch Engine
+          </span>
+          <div className="inline-flex rounded-xl bg-slate-900/90 p-1 ring-1 ring-white/[0.08]">
+            <button
+              type="button"
+              id="btn-engine-swiftf0"
+              onClick={() => handleEngineChange('swiftf0')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                pitchEngine === 'swiftf0'
+                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/35'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              SwiftF0 AI
+            </button>
+            <button
+              type="button"
+              id="btn-engine-yin"
+              onClick={() => handleEngineChange('yin')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                pitchEngine === 'yin'
+                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/35'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Fast YIN
+            </button>
+          </div>
+        </div>
+
+        <a
+          href="https://vocalremover.org"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-900/80 px-3 text-xs font-medium text-amber-300 transition hover:border-amber-500/40 hover:bg-slate-800"
+        >
+          Split Vocals / Music
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
+
       {/* Upload Cards (Vocals + Optional Background Music) */}
       <div className="grid gap-2.5 sm:grid-cols-2">
         <label className="studio-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-amber-500/40">
@@ -634,7 +723,7 @@ export const SongPracticePage: React.FC = () => {
               <div className="flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-2 font-medium text-sky-300">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Scanning original singer pitch ({vocalFilterOn ? '300–3400 Hz filtered' : '25ms YIN'})…
+                  Scanning pitch with {activeEngineLabel}…
                 </span>
                 <span className="font-mono text-slate-400">
                   {Math.round(scanProgress * 100)}%
