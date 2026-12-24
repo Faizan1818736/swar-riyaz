@@ -3,14 +3,12 @@ import type { ReferencePitchPoint } from '../types';
 
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_SECONDS = 30;
-const CHUNK_SAMPLES = TARGET_SAMPLE_RATE * CHUNK_SECONDS; // 480,000 samples
-const MIN_CHUNK_SAMPLES = 256; // 16 ms at 16 kHz
-const FRAME_HOP_SAMPLES = 256; // 16 ms frame hop
+const CHUNK_SAMPLES = TARGET_SAMPLE_RATE * CHUNK_SECONDS; // 480,000 samples (fixed shape)
+const FRAME_HOP_SAMPLES = 256; // 16 ms frame hop at 16 kHz
 const FRAME_HOP_MS = (FRAME_HOP_SAMPLES / TARGET_SAMPLE_RATE) * 1000; // 16 ms
-const SILENCE_PEAK_THRESHOLD = 0.001;
-const MIN_CONFIDENCE = 0.65;
-const MIN_SINGING_HZ = 65;
-const MAX_SINGING_HZ = 1100;
+const SILENCE_RMS_THRESHOLD = 0.0012;
+const DEFAULT_MIN_CONFIDENCE = 0.5;
+const MIN_FMAX_RATIO = 1.04125;
 const MODEL_URL = '/models/swiftf0.onnx';
 
 // Configure lean single-threaded WASM runtime before any InferenceSession is created
@@ -19,18 +17,93 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = '/ort/';
 
 let sessionPromise: Promise<ort.InferenceSession> | null = null;
+let loggedSessionMeta = false;
 
 function getSession(): Promise<ort.InferenceSession> {
   if (!sessionPromise) {
     sessionPromise = ort.InferenceSession.create(MODEL_URL, {
       executionProviders: ['wasm'],
-    }).catch((err: unknown) => {
-      // Clear cached promise so subsequent retries can succeed
-      sessionPromise = null;
-      throw err;
-    });
+    })
+      .then((session) => {
+        if (!loggedSessionMeta) {
+          loggedSessionMeta = true;
+          console.info('[SwiftF0] Session initialized', {
+            inputNames: session.inputNames,
+            outputNames: session.outputNames,
+          });
+        }
+        return session;
+      })
+      .catch((err: unknown) => {
+        // Clear cached promise so subsequent retries can succeed
+        sessionPromise = null;
+        throw err;
+      });
   }
   return sessionPromise;
+}
+
+/**
+ * Safely reads numeric values from Float64Array, Float32Array, or any typed array view.
+ */
+function readNumericTensorData(tensor: ort.Tensor): {
+  values: Float64Array;
+  constructorName: string;
+} {
+  const raw = tensor.data;
+  const constructorName = raw?.constructor?.name ?? typeof raw;
+  if (raw instanceof Float64Array) {
+    return { values: raw, constructorName };
+  }
+  if (raw instanceof Float32Array) {
+    return { values: Float64Array.from(raw), constructorName };
+  }
+  if (ArrayBuffer.isView(raw) && 'length' in raw) {
+    const arr = raw as ArrayLike<number | bigint>;
+    const values = new Float64Array(arr.length);
+    for (let i = 0; i < arr.length; i++) {
+      values[i] = Number(arr[i]);
+    }
+    return { values, constructorName };
+  }
+  return { values: new Float64Array(0), constructorName };
+}
+
+/**
+ * Creates a scalar or 1-element fmin/fmax tensor matching the model's expected dtype & shape.
+ */
+function createBoundTensor(
+  value: number,
+  meta?: ort.InferenceSession.ValueMetadata
+): ort.Tensor {
+  const isTensor = meta?.isTensor === true;
+  const isFloat64 = isTensor && meta.type === 'float64';
+  const dims = isTensor && meta.shape.length === 0 ? [] : [1];
+  if (isFloat64) {
+    return new ort.Tensor('float64', new Float64Array([value]), dims);
+  }
+  return new ort.Tensor('float32', new Float32Array([value]), dims);
+}
+
+/**
+ * Computes min / median / max statistics for confidence logging.
+ */
+function computeConfidenceStats(values: number[]): {
+  min: number;
+  median: number;
+  max: number;
+  count: number;
+} {
+  if (values.length === 0) {
+    return { min: 0, median: 0, max: 0, count: 0 };
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    min: Number(sorted[0].toFixed(3)),
+    median: Number(sorted[Math.floor(sorted.length / 2)].toFixed(3)),
+    max: Number(sorted[sorted.length - 1].toFixed(3)),
+    count: sorted.length,
+  };
 }
 
 /**
@@ -38,7 +111,7 @@ function getSession(): Promise<ort.InferenceSession> {
  */
 async function resampleToMono16k(buffer: AudioBuffer): Promise<Float32Array> {
   const targetLength = Math.max(
-    MIN_CHUNK_SAMPLES,
+    FRAME_HOP_SAMPLES,
     Math.ceil(buffer.duration * TARGET_SAMPLE_RATE)
   );
   const offline = new OfflineAudioContext(1, targetLength, TARGET_SAMPLE_RATE);
@@ -48,6 +121,81 @@ async function resampleToMono16k(buffer: AudioBuffer): Promise<Float32Array> {
   source.start(0);
   const rendered = await offline.startRendering();
   return new Float32Array(rendered.getChannelData(0));
+}
+
+function getMedian(nums: number[]): number {
+  const sorted = [...nums].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+/**
+ * Suppresses isolated 1–8 frame +12 ± 1 semitone octave-up spikes (lars76/swift-f0#5)
+ * by comparing each short voiced run against its neighboring voiced context.
+ */
+function suppressOctaveUpSpikes(
+  points: ReferencePitchPoint[],
+  fmin: number,
+  fmax: number
+): ReferencePitchPoint[] {
+  const out = points.map((p) => ({ ...p }));
+  const n = out.length;
+
+  const findNeighborMedian = (start: number, step: -1 | 1, maxLookback: number): number | null => {
+    const freqs: number[] = [];
+    for (let i = start; i >= 0 && i < n && Math.abs(i - start) < maxLookback; i += step) {
+      const f = out[i].frequency;
+      if (f !== null) {
+        freqs.push(f);
+        if (freqs.length >= 4) break;
+      }
+    }
+    return freqs.length >= 2 ? getMedian(freqs) : null;
+  };
+
+  let i = 0;
+  while (i < n) {
+    if (out[i].frequency === null) {
+      i++;
+      continue;
+    }
+
+    const runStart = i;
+    const runFreqs: number[] = [];
+    while (i < n && out[i].frequency !== null) {
+      runFreqs.push(out[i].frequency!);
+      i++;
+    }
+    const runEnd = i - 1;
+    const runLen = runEnd - runStart + 1;
+
+    // Only inspect isolated short runs of 1–8 frames
+    if (runLen >= 1 && runLen <= 8) {
+      const runMedian = getMedian(runFreqs);
+      const prevMed = findNeighborMedian(runStart - 1, -1, 10);
+      const nextMed = findNeighborMedian(runEnd + 1, 1, 10);
+
+      const isOctaveAbove = (refFreq: number) => {
+        const diffSemis = 12 * Math.log2(runMedian / refFreq);
+        return diffSemis >= 11 && diffSemis <= 13;
+      };
+
+      const matchesPrev = prevMed !== null && isOctaveAbove(prevMed);
+      const matchesNext = nextMed !== null && isOctaveAbove(nextMed);
+      const isSpike =
+        (prevMed !== null && nextMed !== null && matchesPrev && matchesNext) ||
+        (prevMed !== null && nextMed === null && matchesPrev) ||
+        (prevMed === null && nextMed !== null && matchesNext);
+
+      if (isSpike) {
+        for (let k = runStart; k <= runEnd; k++) {
+          const folded = out[k].frequency! / 2;
+          out[k].frequency = folded >= fmin && folded <= fmax ? folded : null;
+        }
+      }
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -63,12 +211,17 @@ function medianFilter3(points: ReferencePitchPoint[]): ReferencePitchPoint[] {
       if (f !== null) win.push(f);
     }
     if (win.length === 0) return { ...pt, frequency: null };
-    win.sort((a, b) => a - b);
-    return { ...pt, frequency: win[Math.floor(win.length / 2)] };
+    return { ...pt, frequency: getMedian(win) };
   });
 }
 
 export interface SwiftF0Options {
+  /** Minimum vocal frequency in Hz (default 65) */
+  fmin?: number;
+  /** Maximum vocal frequency in Hz (default 800; clamped >= 1.04125 * fmin) */
+  fmax?: number;
+  /** Minimum confidence threshold (default 0.50 for SwiftF0 v0.2+/v0.3) */
+  minConfidence?: number;
   /** Progress callback in range 0..1 */
   onProgress?: (progress: number) => void;
   /** Optional AbortSignal to cancel extraction cleanly on unmount or re-upload */
@@ -84,29 +237,52 @@ export async function extractPitchWithSwiftF0(
   options: SwiftF0Options = {}
 ): Promise<ReferencePitchPoint[]> {
   const { onProgress, signal } = options;
+  const fmin = Math.max(40, options.fmin ?? 65);
+  const fmax = Math.max(options.fmax ?? 800, fmin * MIN_FMAX_RATIO);
+  const minConfidence = options.minConfidence ?? DEFAULT_MIN_CONFIDENCE;
 
   onProgress?.(0.03);
   const [session, mono] = await Promise.all([getSession(), resampleToMono16k(buffer)]);
   if (signal?.aborted) return [];
 
-  // Normalize very quiet recordings (peak < 0.02 -> 0.5) for SwiftF0 [-1, 1] input expectation
-  let peak = 0;
-  for (let i = 0; i < mono.length; i++) {
+  const totalSamples = mono.length;
+  const realDurationMs = (totalSamples / TARGET_SAMPLE_RATE) * 1000;
+
+  // Normalize globally ONCE across the whole track if peak < 0.02 (~-34 dBFS)
+  let globalPeak = 0;
+  for (let i = 0; i < totalSamples; i++) {
     const abs = Math.abs(mono[i]);
-    if (abs > peak) peak = abs;
+    if (abs > globalPeak) globalPeak = abs;
   }
-  if (peak > 1e-6 && peak < 0.02) {
-    const scale = 0.5 / peak;
-    for (let i = 0; i < mono.length; i++) {
+  if (globalPeak > 1e-6 && globalPeak < 0.02) {
+    const scale = 0.5 / globalPeak;
+    for (let i = 0; i < totalSamples; i++) {
       mono[i] *= scale;
     }
+    console.info('[SwiftF0] Global normalization applied', {
+      originalPeak: Number(globalPeak.toFixed(5)),
+      targetPeak: 0.5,
+    });
   }
 
-  // Dynamically inspect model input & output tensor names
-  const inputName = session.inputNames[0];
-  if (!inputName) {
-    throw new Error('SwiftF0 model has no input tensor');
+  // Dynamically discover input & output tensor names across SwiftF0 releases
+  const inputNames = session.inputNames;
+  const fminInputName = inputNames.find((n) => /^f_?min$/i.test(n)) ?? null;
+  const fmaxInputName = inputNames.find((n) => /^f_?max$/i.test(n)) ?? null;
+  const audioInputName =
+    inputNames.find(
+      (n) =>
+        n !== fminInputName &&
+        n !== fmaxInputName &&
+        /audio|wav|signal|input/i.test(n)
+    ) ??
+    inputNames.find((n) => n !== fminInputName && n !== fmaxInputName) ??
+    inputNames[0];
+
+  if (!audioInputName) {
+    throw new Error('No audio input tensor found');
   }
+
   const outputNames = session.outputNames;
   const pitchOutputName =
     outputNames.find((n) => /pitch|hz|f0/i.test(n)) ?? outputNames[0];
@@ -116,12 +292,16 @@ export async function extractPitchWithSwiftF0(
     null;
 
   if (!pitchOutputName) {
-    throw new Error('SwiftF0 model has no pitch output tensor');
+    throw new Error('No pitch output tensor found');
   }
 
-  const totalSamples = mono.length;
+  const findInputMeta = (name: string) =>
+    session.inputMetadata?.find((m) => m.name === name);
+
   const totalChunks = Math.max(1, Math.ceil(totalSamples / CHUNK_SAMPLES));
   const rawPoints: ReferencePitchPoint[] = [];
+  const allConfidences: number[] = [];
+  let loggedTypes = false;
 
   for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
     if (signal?.aborted) return [];
@@ -130,19 +310,27 @@ export async function extractPitchWithSwiftF0(
     const end = Math.min(totalSamples, start + CHUNK_SAMPLES);
     const sliceLen = end - start;
 
-    let chunk: Float32Array;
-    if (sliceLen < MIN_CHUNK_SAMPLES) {
-      chunk = new Float32Array(MIN_CHUNK_SAMPLES);
-      chunk.set(mono.subarray(start, end), 0);
-    } else {
-      chunk = mono.slice(start, end);
+    // Always feed a fixed 30s chunk (480,000 samples) so ORT avoids a second cold warmup
+    const chunk = new Float32Array(CHUNK_SAMPLES);
+    chunk.set(mono.subarray(start, end), 0);
+
+    const feeds: Record<string, ort.Tensor> = {};
+    const audioTensor = new ort.Tensor('float32', chunk, [1, CHUNK_SAMPLES]);
+    feeds[audioInputName] = audioTensor;
+
+    let fminTensor: ort.Tensor | null = null;
+    let fmaxTensor: ort.Tensor | null = null;
+    if (fminInputName && fmaxInputName) {
+      fminTensor = createBoundTensor(fmin, findInputMeta(fminInputName));
+      fmaxTensor = createBoundTensor(fmax, findInputMeta(fmaxInputName));
+      feeds[fminInputName] = fminTensor;
+      feeds[fmaxInputName] = fmaxTensor;
     }
 
-    const inputTensor = new ort.Tensor('float32', chunk, [1, chunk.length]);
     let results: ort.InferenceSession.OnnxValueMapType | null = null;
 
     try {
-      results = await session.run({ [inputName]: inputTensor });
+      results = await session.run(feeds);
       if (signal?.aborted) return [];
 
       const pitchTensor = results[pitchOutputName];
@@ -151,32 +339,60 @@ export async function extractPitchWithSwiftF0(
         throw new Error(`Missing output tensor: ${pitchOutputName}`);
       }
 
-      const pitchData = pitchTensor.data as Float32Array;
-      const confData = confTensor ? (confTensor.data as Float32Array) : null;
-      const numFrames = confData ? Math.min(pitchData.length, confData.length) : pitchData.length;
+      const pitchOut = readNumericTensorData(pitchTensor);
+      const confOut = confTensor ? readNumericTensorData(confTensor) : null;
+
+      if (!loggedTypes) {
+        loggedTypes = true;
+        console.info('[SwiftF0] Output tensor types', {
+          audioInputName,
+          passedFminFmax: Boolean(fminInputName && fmaxInputName),
+          outputs: outputNames.map((name) => ({
+            name,
+            typedArray: results?.[name]?.data?.constructor?.name ?? 'unknown',
+            dims: results?.[name]?.dims ?? [],
+          })),
+          pitchTypedArray: pitchOut.constructorName,
+          confTypedArray: confOut?.constructorName ?? 'none',
+        });
+      }
+
+      const numFrames = confOut
+        ? Math.min(pitchOut.values.length, confOut.values.length)
+        : pitchOut.values.length;
       const chunkOffsetMs = (start / TARGET_SAMPLE_RATE) * 1000;
+      const validSamplesInChunk = Math.min(CHUNK_SAMPLES, sliceLen);
 
       for (let f = 0; f < numFrames; f++) {
         const frameStart = f * FRAME_HOP_SAMPLES;
-        const frameEnd = Math.min(chunk.length, frameStart + FRAME_HOP_SAMPLES);
+        const timeMs = chunkOffsetMs + f * FRAME_HOP_MS;
 
-        // Local 16 ms frame peak silence gate
-        let framePeak = 0;
-        for (let s = frameStart; s < frameEnd; s++) {
-          const abs = Math.abs(chunk[s]);
-          if (abs > framePeak) framePeak = abs;
+        // Trim padded frames beyond real track duration
+        if (frameStart >= validSamplesInChunk || timeMs > realDurationMs) {
+          break;
         }
 
-        const timeMs = chunkOffsetMs + f * FRAME_HOP_MS;
-        const pitchHz = Number(pitchData[f]);
-        const confidence = confData ? Number(confData[f]) : 1;
+        const frameEnd = Math.min(validSamplesInChunk, frameStart + FRAME_HOP_SAMPLES);
+        let sumSq = 0;
+        const frameLen = Math.max(1, frameEnd - frameStart);
+        for (let s = frameStart; s < frameEnd; s++) {
+          const sample = chunk[s];
+          sumSq += sample * sample;
+        }
+        const frameRms = Math.sqrt(sumSq / frameLen);
+
+        const pitchHz = pitchOut.values[f];
+        const confidence = confOut ? confOut.values[f] : 1;
+        if (Number.isFinite(confidence)) {
+          allConfidences.push(confidence);
+        }
 
         const isVoiced =
-          framePeak >= SILENCE_PEAK_THRESHOLD &&
-          confidence >= MIN_CONFIDENCE &&
+          frameRms >= SILENCE_RMS_THRESHOLD &&
+          confidence >= minConfidence &&
           Number.isFinite(pitchHz) &&
-          pitchHz >= MIN_SINGING_HZ &&
-          pitchHz <= MAX_SINGING_HZ;
+          pitchHz >= fmin &&
+          pitchHz <= fmax;
 
         rawPoints.push({
           timeMs,
@@ -185,7 +401,9 @@ export async function extractPitchWithSwiftF0(
         });
       }
     } finally {
-      inputTensor.dispose?.();
+      audioTensor.dispose?.();
+      fminTensor?.dispose?.();
+      fmaxTensor?.dispose?.();
       if (results) {
         Object.values(results).forEach((t) => t?.dispose?.());
       }
@@ -196,7 +414,17 @@ export async function extractPitchWithSwiftF0(
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
-  const smoothed = medianFilter3(rawPoints);
+  console.info('[SwiftF0] Inference summary', {
+    fmin: Number(fmin.toFixed(1)),
+    fmax: Number(fmax.toFixed(1)),
+    minConfidence,
+    frames: rawPoints.length,
+    voicedFrames: rawPoints.filter((p) => p.frequency !== null).length,
+    confidenceStats: computeConfidenceStats(allConfidences),
+  });
+
+  const deSpiked = suppressOctaveUpSpikes(rawPoints, fmin, fmax);
+  const smoothed = medianFilter3(deSpiked);
   onProgress?.(1);
   return smoothed;
 }

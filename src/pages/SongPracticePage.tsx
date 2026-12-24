@@ -33,8 +33,31 @@ import { MicStatusBanner } from '../components/MicStatusBanner';
 import { RecorderControl } from '../components/RecorderControl';
 
 type PitchEngineMode = 'swiftf0' | 'yin';
+type VocalRangeId = 'low' | 'high';
+const VOCAL_RANGES: Record<VocalRangeId, { label: string; fmin: number; fmax: number }> = {
+  low: { label: 'Low / Male (65–800 Hz)', fmin: 65, fmax: 800 },
+  high: { label: 'High / Female (120–1200 Hz)', fmin: 120, fmax: 1200 },
+};
 type SpeedOption = 0.6 | 0.75 | 0.9 | 1.0;
 const SPEED_OPTIONS: SpeedOption[] = [0.6, 0.75, 0.9, 1.0];
+
+type EngineStatus =
+  | { kind: 'idle' }
+  | { kind: 'swiftf0' }
+  | { kind: 'yin' }
+  | { kind: 'fallback'; reason: string };
+
+function formatShortErrorReason(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : 'ONNX unavailable';
+  const compact = raw.replace(/\s+/g, ' ').trim();
+  if (!compact) return 'ONNX unavailable';
+  return compact.length > 36 ? `${compact.slice(0, 35)}…` : compact;
+}
 
 type PreservesPitchAudio = HTMLAudioElement & {
   preservesPitch?: boolean;
@@ -84,7 +107,9 @@ export const SongPracticePage: React.FC = () => {
 
   // Offline pitch extraction state
   const [pitchEngine, setPitchEngine] = useState<PitchEngineMode>('swiftf0');
+  const [vocalRange, setVocalRange] = useState<VocalRangeId>('low');
   const [activeEngineLabel, setActiveEngineLabel] = useState<string>('SwiftF0 AI');
+  const [engineStatus, setEngineStatus] = useState<EngineStatus>({ kind: 'idle' });
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -241,17 +266,19 @@ export const SongPracticePage: React.FC = () => {
     }
   }, [speed, vocalUrl, bgUrl]);
 
-  // Offline pitch curve scan helper (SwiftF0 AI default with silent fallback to Fast YIN)
+  // Offline pitch curve scan helper (SwiftF0 AI default with visible fallback status to Fast YIN)
   const runExtraction = useCallback(
     async (
       buffer: AudioBuffer,
       useVocalFilter: boolean,
-      engine: PitchEngineMode = pitchEngine
+      engine: PitchEngineMode = pitchEngine,
+      rangeId: VocalRangeId = vocalRange
     ) => {
       scanAbortRef.current?.abort();
       const controller = new AbortController();
       scanAbortRef.current = controller;
 
+      const range = VOCAL_RANGES[rangeId];
       setIsScanning(true);
       setScanProgress(0);
       setScanError(null);
@@ -267,9 +294,14 @@ export const SongPracticePage: React.FC = () => {
         });
         if (controller.signal.aborted) return null;
 
-        // Discard low-confidence frames and apply a 5-point median filter to remove octave glitches
+        // Discard low-confidence frames, enforce vocal bounds, and apply 5-point median filter
         const filteredCurve: ReferencePitchPoint[] = rawCurve.map((pt) =>
-          pt.frequency !== null && pt.clarity >= 0.72 ? pt : { ...pt, frequency: null }
+          pt.frequency !== null &&
+          pt.clarity >= 0.72 &&
+          pt.frequency >= range.fmin &&
+          pt.frequency <= range.fmax
+            ? pt
+            : { ...pt, frequency: null }
         );
         return filteredCurve.map((pt, idx) => {
           if (pt.frequency === null) return pt;
@@ -291,16 +323,25 @@ export const SongPracticePage: React.FC = () => {
           try {
             setActiveEngineLabel('SwiftF0 AI');
             finalCurve = await extractPitchWithSwiftF0(buffer, {
+              fmin: range.fmin,
+              fmax: range.fmax,
               signal: controller.signal,
               onProgress: (p) => setScanProgress(p),
             });
-          } catch {
-            // Silent fallback to existing YIN extractor if WASM/ONNX fails to initialize or run
+            if (!controller.signal.aborted) {
+              setEngineStatus({ kind: 'swiftf0' });
+            }
+          } catch (err) {
+            // Visible fallback to existing YIN extractor if WASM/ONNX fails to initialize or run
             if (controller.signal.aborted) return;
+            const reason = formatShortErrorReason(err);
+            console.warn('[SwiftF0] Falling back to YIN:', err);
+            setEngineStatus({ kind: 'fallback', reason });
             setScanProgress(0);
-            finalCurve = await runYin('Fast YIN');
+            finalCurve = await runYin(`Fallback: YIN (${reason})`);
           }
         } else {
+          setEngineStatus({ kind: 'yin' });
           finalCurve = await runYin(useVocalFilter ? 'Fast YIN (300–3400 Hz)' : 'Fast YIN');
         }
 
@@ -319,13 +360,20 @@ export const SongPracticePage: React.FC = () => {
         if (!controller.signal.aborted) setIsScanning(false);
       }
     },
-    [pitchEngine]
+    [pitchEngine, vocalRange]
   );
 
   const handleEngineChange = (nextEngine: PitchEngineMode) => {
     setPitchEngine(nextEngine);
     if (rawVocalBufferRef.current) {
-      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, nextEngine);
+      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, nextEngine, vocalRange);
+    }
+  };
+
+  const handleVocalRangeChange = (nextRange: VocalRangeId) => {
+    setVocalRange(nextRange);
+    if (rawVocalBufferRef.current) {
+      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, pitchEngine, nextRange);
     }
   };
 
@@ -349,6 +397,7 @@ export const SongPracticePage: React.FC = () => {
     setReferenceCurve(null);
     setDetectedSa(null);
     setSaApplied(false);
+    setEngineStatus({ kind: 'idle' });
     matchStatsRef.current = { hits: 0, total: 0 };
     setMatchAccuracy(null);
     setInRangeNow(null);
@@ -623,51 +672,115 @@ export const SongPracticePage: React.FC = () => {
 
       <MicStatusBanner compact />
 
-      {/* Pitch Engine Toggle + Stem Splitter Link */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Pitch Engine
-          </span>
-          <div className="inline-flex rounded-xl bg-slate-900/90 p-1 ring-1 ring-white/[0.08]">
-            <button
-              type="button"
-              id="btn-engine-swiftf0"
-              onClick={() => handleEngineChange('swiftf0')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                pitchEngine === 'swiftf0'
-                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/35'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Cpu className="h-3.5 w-3.5" />
-              SwiftF0 AI
-            </button>
-            <button
-              type="button"
-              id="btn-engine-yin"
-              onClick={() => handleEngineChange('yin')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                pitchEngine === 'yin'
-                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/35'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" />
-              Fast YIN
-            </button>
+      {/* Pitch Engine Toggle, Vocal Range Selector & Stem Splitter Link */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Pitch Engine
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-900/90 p-1 ring-1 ring-white/[0.08]">
+              <button
+                type="button"
+                id="btn-engine-swiftf0"
+                onClick={() => handleEngineChange('swiftf0')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  pitchEngine === 'swiftf0'
+                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/35'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                SwiftF0 AI
+              </button>
+              <button
+                type="button"
+                id="btn-engine-yin"
+                onClick={() => handleEngineChange('yin')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  pitchEngine === 'yin'
+                    ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/35'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5" />
+                Fast YIN
+              </button>
+            </div>
           </div>
+
+          <a
+            href="https://vocalremover.org"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-900/80 px-3 text-xs font-medium text-amber-300 transition hover:border-amber-500/40 hover:bg-slate-800"
+          >
+            Split Vocals / Music
+            <ExternalLink className="h-3 w-3" />
+          </a>
         </div>
 
-        <a
-          href="https://vocalremover.org"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-900/80 px-3 text-xs font-medium text-amber-300 transition hover:border-amber-500/40 hover:bg-slate-800"
-        >
-          Split Vocals / Music
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Vocal Range
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-900/90 p-1 ring-1 ring-white/[0.08]">
+              {(['low', 'high'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  id={`btn-range-${id}`}
+                  onClick={() => handleVocalRangeChange(id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                    vocalRange === id
+                      ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/35'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {VOCAL_RANGES[id].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {engineStatus.kind !== 'idle' && !isScanning && (
+            <span
+              id="badge-pitch-engine-status"
+              className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${
+                engineStatus.kind === 'swiftf0'
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
+                  : engineStatus.kind === 'fallback'
+                  ? 'bg-amber-500/15 text-amber-300 ring-amber-500/40'
+                  : 'bg-slate-800/90 text-slate-300 ring-white/[0.1]'
+              }`}
+              title={
+                engineStatus.kind === 'fallback'
+                  ? `Fallback: YIN (${engineStatus.reason})`
+                  : engineStatus.kind === 'swiftf0'
+                  ? 'SwiftF0 AI'
+                  : 'Fast YIN'
+              }
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  engineStatus.kind === 'swiftf0'
+                    ? 'bg-emerald-400'
+                    : engineStatus.kind === 'fallback'
+                    ? 'bg-amber-400'
+                    : 'bg-slate-400'
+                }`}
+              />
+              <span className="truncate">
+                {engineStatus.kind === 'swiftf0'
+                  ? 'SwiftF0 AI'
+                  : engineStatus.kind === 'fallback'
+                  ? `Fallback: YIN (${engineStatus.reason})`
+                  : 'Fast YIN'}
+              </span>
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Upload Cards (Vocals + Optional Background Music) */}
