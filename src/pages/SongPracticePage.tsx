@@ -101,6 +101,11 @@ export const SongPracticePage: React.FC = () => {
   const rawVocalBufferRef = useRef<AudioBuffer | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
 
+  const vocalUrlRef = useRef<string | null>(null);
+  vocalUrlRef.current = vocalUrl;
+  const bgUrlRef = useRef<string | null>(null);
+  bgUrlRef.current = bgUrl;
+
   const referenceTimeMsRef = useRef(0);
   const referenceCurveRef = useRef<ReferencePitchPoint[] | null>(null);
   referenceCurveRef.current = referenceCurve;
@@ -113,20 +118,44 @@ export const SongPracticePage: React.FC = () => {
 
   const matchStatsRef = useRef({ hits: 0, total: 0 });
 
-  // Clean up object URLs and scan jobs on unmount
+  // Clean up scan jobs, audio playback, Web Audio graph nodes, and object URLs on unmount
   useEffect(() => {
     return () => {
       scanAbortRef.current?.abort();
-      if (vocalUrl) URL.revokeObjectURL(vocalUrl);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
-  useEffect(() => {
-    return () => {
-      if (bgUrl) URL.revokeObjectURL(bgUrl);
+      if (vocalAudioRef.current) {
+        vocalAudioRef.current.pause();
+      }
+      if (bgAudioRef.current) {
+        bgAudioRef.current.pause();
+      }
+
+      if (vocalUrlRef.current) {
+        URL.revokeObjectURL(vocalUrlRef.current);
+        vocalUrlRef.current = null;
+      }
+      if (bgUrlRef.current) {
+        URL.revokeObjectURL(bgUrlRef.current);
+        bgUrlRef.current = null;
+      }
+
+      try {
+        vocalSourceRef.current?.disconnect();
+        vocalHpRef.current?.disconnect();
+        vocalLpRef.current?.disconnect();
+        vocalGainRef.current?.disconnect();
+        bgSourceRef.current?.disconnect();
+        bgGainRef.current?.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+      vocalSourceRef.current = null;
+      vocalHpRef.current = null;
+      vocalLpRef.current = null;
+      vocalGainRef.current = null;
+      bgSourceRef.current = null;
+      bgGainRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Wire Web Audio graph once per <audio> element
@@ -241,15 +270,27 @@ export const SongPracticePage: React.FC = () => {
 
   const handleVocalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
+    scanAbortRef.current?.abort();
     setIsPlaying(false);
     vocalAudioRef.current?.pause();
     bgAudioRef.current?.pause();
     setLoopA(null);
     setLoopB(null);
     setCurrentTimeSec(0);
+    setDurationSec(0);
     referenceTimeMsRef.current = 0;
+
+    // Clear previous track analysis so a failed upload never leaves stale curves behind
+    rawVocalBufferRef.current = null;
+    setReferenceCurve(null);
+    setDetectedSa(null);
+    setSaApplied(false);
+    matchStatsRef.current = { hits: 0, total: 0 };
+    setMatchAccuracy(null);
+    setInRangeNow(null);
 
     if (vocalUrl) URL.revokeObjectURL(vocalUrl);
     const nextUrl = URL.createObjectURL(file);
@@ -264,7 +305,7 @@ export const SongPracticePage: React.FC = () => {
       const arrayBuf = await file.arrayBuffer();
       const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
       rawVocalBufferRef.current = audioBuf;
-      setDurationSec(audioBuf.duration);
+      setDurationSec(Number.isFinite(audioBuf.duration) ? audioBuf.duration : 0);
       await runExtraction(audioBuf, vocalFilterOn);
     } catch {
       setIsScanning(false);
@@ -274,6 +315,7 @@ export const SongPracticePage: React.FC = () => {
 
   const handleBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (bgUrl) URL.revokeObjectURL(bgUrl);
@@ -308,13 +350,24 @@ export const SongPracticePage: React.FC = () => {
     const vocalEl = vocalAudioRef.current;
     if (!vocalEl || !vocalUrl) return;
 
-    await ensureWebAudioRouting();
+    try {
+      await ensureWebAudioRouting();
+    } catch {
+      setScanError('Audio playback could not start. Tap Play again.');
+      return;
+    }
 
     if (isPlaying) {
       vocalEl.pause();
       bgAudioRef.current?.pause();
       setIsPlaying(false);
     } else {
+      if (durationSec > 0 && vocalEl.currentTime >= durationSec - 0.05) {
+        const restartAt = loopA !== null && loopB !== null && loopB > loopA ? loopA : 0;
+        vocalEl.currentTime = restartAt;
+        referenceTimeMsRef.current = restartAt * 1000;
+      }
+
       enablePitchPreservation(vocalEl);
       vocalEl.playbackRate = speed;
 

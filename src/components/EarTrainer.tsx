@@ -59,6 +59,8 @@ export const EarTrainer: React.FC = () => {
   const holdAccumRef = useRef(0);
   const lastFrameTimeRef = useRef<number | null>(null);
   const scoredLockRef = useRef(false);
+  const nextRoundTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
   const targetRef = useRef(target);
   targetRef.current = target;
   const saFreqRef = useRef(saFreq);
@@ -67,6 +69,17 @@ export const EarTrainer: React.FC = () => {
   tuningRef.current = settings.tuningSystem;
   const hasStartedRef = useRef(hasStarted);
   hasStartedRef.current = hasStarted;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (nextRoundTimerRef.current !== null) {
+        window.clearTimeout(nextRoundTimerRef.current);
+        nextRoundTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const pickRandomNote = useCallback(
     (avoidCurrent = true): TargetNote => {
@@ -91,24 +104,36 @@ export const EarTrainer: React.FC = () => {
 
   const playTarget = useCallback(
     async (note: TargetNote) => {
-      const freq = getSwaraFrequency(note.semitone, note.octave, saFreqRef.current, tuningRef.current);
-      // Always audible even if user muted harmonium guide in Lessons
-      await playReferenceNote(freq, 1.35, { ignoreMute: true, gainScale: 1.05 });
+      try {
+        const freq = getSwaraFrequency(note.semitone, note.octave, saFreqRef.current, tuningRef.current);
+        // Always audible even if user muted harmonium guide in Lessons
+        await playReferenceNote(freq, 1.35, { ignoreMute: true, gainScale: 1.05 });
+      } catch {
+        // Ignore blocked audio context errors
+      }
     },
     [playReferenceNote]
   );
 
   const startNextRound = useCallback(
     async (countAsSkip = false) => {
+      if (nextRoundTimerRef.current !== null) {
+        window.clearTimeout(nextRoundTimerRef.current);
+        nextRoundTimerRef.current = null;
+      }
+      if (!isMountedRef.current) return;
+
       if (countAsSkip && hasStartedRef.current && !scoredLockRef.current) {
         resetEarStreak();
       }
       if (!tanpuraPlaying) {
-        await startTanpura();
+        await startTanpura().catch(() => undefined);
       }
+      if (!isMountedRef.current) return;
       if (micStatus !== 'active') {
-        await startMic();
+        await startMic().catch(() => false);
       }
+      if (!isMountedRef.current) return;
 
       const next = pickRandomNote(true);
       setTarget(next);
@@ -163,10 +188,16 @@ export const EarTrainer: React.FC = () => {
         setJustScored(true);
         setStatusText('Spot on! Moving to next swara…');
         recordEarHit();
-        void playSuccessChime();
+        void playSuccessChime().catch(() => undefined);
 
-        window.setTimeout(() => {
-          void startNextRound(false);
+        if (nextRoundTimerRef.current !== null) {
+          window.clearTimeout(nextRoundTimerRef.current);
+        }
+        nextRoundTimerRef.current = window.setTimeout(() => {
+          nextRoundTimerRef.current = null;
+          if (isMountedRef.current) {
+            void startNextRound(false);
+          }
         }, 1250);
         return;
       }
