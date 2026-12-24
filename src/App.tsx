@@ -1,0 +1,173 @@
+import React, { useState } from 'react';
+import { AudioWaveform, BookOpen, Ear, Sliders, Mic } from 'lucide-react';
+import type { AppTab } from './types';
+import { AppProvider, useApp } from './context/AppContext';
+import { FreeRiyazPage } from './pages/FreeRiyazPage';
+import { LessonsPage } from './pages/LessonsPage';
+import { EarTrainerPage } from './pages/EarTrainerPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { midiToNoteName } from './music/swaras';
+
+const NAV_ITEMS: Array<{
+  id: AppTab;
+  label: string;
+  shortLabel: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'riyaz', label: 'Free Riyaz', shortLabel: 'Riyaz', icon: AudioWaveform },
+  { id: 'lessons', label: 'Lessons', shortLabel: 'Lessons', icon: BookOpen },
+  { id: 'ear', label: 'Ear Training', shortLabel: 'Ear', icon: Ear },
+  { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Sliders },
+];
+
+const AppShell: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<AppTab>('riyaz');
+  const { settings, micStatus, tanpuraPlaying } = useApp();
+
+  return (
+    <div className="flex min-h-dvh bg-[#090c10] text-slate-100">
+      {/* Desktop Sidebar Navigation */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[0.06] bg-[#0c1016] p-4 lg:flex">
+        <div className="flex items-center gap-3 px-2 py-2">
+          <img
+            src="/icons/icon.svg"
+            alt="SwarRiyaz icon"
+            className="h-9 w-9 rounded-xl shadow-lg shadow-amber-500/10"
+          />
+          <div>
+            <p className="font-display text-base font-bold leading-none text-slate-100">
+              SwarRiyaz
+            </p>
+            <p className="mt-1 text-[11px] text-amber-400/80">Hindustani Vocal Studio</p>
+          </div>
+        </div>
+
+        <nav className="mt-6 flex flex-1 flex-col gap-1.5" aria-label="Main navigation">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 text-sm font-medium transition ${
+                  active
+                    ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                }`}
+              >
+                <Icon className={`h-4 w-4 ${active ? 'text-amber-400' : 'text-slate-500'}`} />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Subtle Studio Status Card */}
+        <div className="mt-4 rounded-xl border border-white/[0.06] bg-slate-900/60 p-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Root Sa</span>
+            <span className="font-mono font-semibold text-amber-300">
+              {midiToNoteName(settings.rootSaMidi)}
+            </span>
+          </div>
+          <div className="mt-2 flex items-center justify-between">
+            <span className="text-slate-400">Mic</span>
+            <span
+              className={`inline-flex items-center gap-1.5 font-medium ${
+                micStatus === 'active' ? 'text-emerald-400' : 'text-slate-500'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  micStatus === 'active' ? 'animate-pulse bg-emerald-400' : 'bg-slate-600'
+                }`}
+              />
+              {micStatus === 'active' ? 'Live' : 'Paused'}
+            </span>
+          </div>
+          <div className="mt-2 flex items-center justify-between">
+            <span className="text-slate-400">Tanpura</span>
+            <span className={tanpuraPlaying ? 'font-medium text-amber-300' : 'text-slate-500'}>
+              {tanpuraPlaying ? (settings.tanpuraPattern === 'sa-pa-sa' ? 'Sa–Pa–Sa' : 'Sa–Ma–Sa') : 'Off'}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex flex-1 flex-col min-w-0">
+        {/* Compact Mobile Top Header */}
+        <header className="pt-safe sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.06] bg-[#090c10]/90 px-4 py-2.5 backdrop-blur-md lg:hidden">
+          <div className="flex items-center gap-2.5">
+            <img src="/icons/icon.svg" alt="SwarRiyaz" className="h-7 w-7 rounded-lg" />
+            <span className="font-display text-sm font-bold text-slate-100">SwarRiyaz</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-slate-900 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-300 ring-1 ring-white/[0.08]">
+              Sa: {midiToNoteName(settings.rootSaMidi)}
+            </span>
+            <span
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ring-1 ${
+                micStatus === 'active'
+                  ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/35'
+                  : 'bg-slate-900 text-slate-500 ring-white/[0.08]'
+              }`}
+              aria-label={micStatus === 'active' ? 'Microphone active' : 'Microphone paused'}
+            >
+              <Mic className="h-3.5 w-3.5" />
+            </span>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pb-24 pt-4 sm:px-6 sm:pt-6 lg:pb-8">
+          {activeTab === 'riyaz' && <FreeRiyazPage />}
+          {activeTab === 'lessons' && <LessonsPage />}
+          {activeTab === 'ear' && <EarTrainerPage />}
+          {activeTab === 'settings' && <SettingsPage />}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] bg-[#0c1016]/95 backdrop-blur-lg lg:hidden"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-4 px-2 pt-1.5">
+          {NAV_ITEMS.map(({ id, shortLabel, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                  active ? 'text-amber-300' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <div
+                  className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                    active ? 'bg-amber-500/15' : ''
+                  }`}
+                >
+                  <Icon className="h-4.5 w-4.5" />
+                </div>
+                <span className="text-[10px] font-semibold leading-none">{shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+};
+
+export function App() {
+  return (
+    <AppProvider>
+      <AppShell />
+    </AppProvider>
+  );
+}
+
+export default App;
