@@ -246,7 +246,7 @@ export const SongPracticePage: React.FC = () => {
     setSaApplied(false);
 
     try {
-      const curve = await extractPitchCurve(buffer, {
+      const rawCurve = await extractPitchCurve(buffer, {
         vocalFilter: useVocalFilter,
         hopMs: 25,
         signal: controller.signal,
@@ -254,8 +254,27 @@ export const SongPracticePage: React.FC = () => {
       });
       if (controller.signal.aborted) return;
 
-      setReferenceCurve(curve);
-      const detected = detectRootSaFromCurve(curve);
+      // Discard low-confidence frames and apply a 5-point median filter to remove octave glitches
+      const filteredCurve: ReferencePitchPoint[] = rawCurve.map((pt) =>
+        pt.frequency !== null && pt.clarity >= 0.72
+          ? pt
+          : { ...pt, frequency: null }
+      );
+      const smoothedCurve: ReferencePitchPoint[] = filteredCurve.map((pt, idx) => {
+        if (pt.frequency === null) return pt;
+        const win: number[] = [];
+        for (let k = Math.max(0, idx - 2); k <= Math.min(filteredCurve.length - 1, idx + 2); k++) {
+          const f = filteredCurve[k].frequency;
+          if (f !== null) win.push(f);
+        }
+        if (win.length === 0) return { ...pt, frequency: null };
+        win.sort((a, b) => a - b);
+        const medianFreq = win[Math.floor(win.length / 2)];
+        return { ...pt, frequency: medianFreq };
+      });
+
+      setReferenceCurve(smoothedCurve);
+      const detected = detectRootSaFromCurve(smoothedCurve);
       setDetectedSa(detected);
       matchStatsRef.current = { hits: 0, total: 0 };
       setMatchAccuracy(null);
@@ -670,6 +689,7 @@ export const SongPracticePage: React.FC = () => {
       <PitchGraph
         referenceCurve={referenceCurve}
         referenceTimeMsRef={referenceTimeMsRef}
+        defaultZoomSemitones={14}
         heightClassName="h-[280px] sm:h-[340px]"
       />
 
@@ -865,6 +885,12 @@ export const SongPracticePage: React.FC = () => {
               aria-label="Background music volume"
               className="studio-slider w-full"
             />
+            {!bgUrl && (
+              <p className="text-[11px] leading-snug text-slate-500">
+                Upload a separate Instrumental track (e.g., from vocalremover.org) to mute/control
+                background music.
+              </p>
+            )}
           </div>
         </div>
 

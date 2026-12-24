@@ -41,6 +41,8 @@ interface PitchGraphProps {
   showZoomControls?: boolean;
   /** Show live HUD strip above graph */
   showHud?: boolean;
+  /** Optional default vertical zoom in semitones (defaults to 14) */
+  defaultZoomSemitones?: number;
   /** Optional target swara position (semitones from Sa) to draw a subtle amber guide line (Ear Trainer) */
   highlightTargetSemi?: number | null;
   highlightTargetLabel?: string | null;
@@ -48,6 +50,8 @@ interface PitchGraphProps {
 
 const TIME_WINDOW_MS = 6500; // Visible horizontal window scrolling right -> left
 const PLAYHEAD_RATIO = 0.72; // In free riyaz, live cursor sits at 72% across width; in lessons/songs at 34%
+const MAX_TIME_GAP_MS = 120;
+const MAX_SEMITONE_JUMP = 3.5;
 
 export const PitchGraph: React.FC<PitchGraphProps> = ({
   scaleModeOverride,
@@ -60,10 +64,12 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   heightClassName = 'h-[320px] sm:h-[380px] lg:h-[440px]',
   showZoomControls = true,
   showHud = true,
+  defaultZoomSemitones = 14,
   highlightTargetSemi = null,
   highlightTargetLabel = null,
 }) => {
-  const { settings, updateSettings, saFreq, pitchHistoryRef, micStatus } = useApp();
+  const { settings, saFreq, pitchHistoryRef, micStatus } = useApp();
+  const [zoomSemitones, setZoomSemitones] = React.useState(defaultZoomSemitones);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -83,7 +89,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     saFreq,
     tuningSystem: settings.tuningSystem as TuningSystem,
     scaleMode: (scaleModeOverride ?? settings.scaleMode) as ScaleMode,
-    zoomSemitones: settings.zoomSemitones,
+    zoomSemitones,
     targetBlocks,
     lessonTimeMs,
     isLessonPlaying,
@@ -99,7 +105,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     saFreq,
     tuningSystem: settings.tuningSystem,
     scaleMode: scaleModeOverride ?? settings.scaleMode,
-    zoomSemitones: settings.zoomSemitones,
+    zoomSemitones,
     targetBlocks,
     lessonTimeMs,
     isLessonPlaying,
@@ -111,8 +117,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     highlightTargetLabel,
   };
 
-  // Smooth auto-centered vertical viewport center (in semitones from Sa)
-  const viewCenterRef = useRef(5.5); // Centered nicely around Madhya Ma/Pa (Sa..Taar Sa)
+  // Smooth auto-centered vertical viewport center (in semitones from Sa, 0 = user's Sa)
+  const viewCenterRef = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -144,8 +150,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     const draw = (now: number) => {
       const p = propsRef.current;
       const history = pitchHistoryRef.current;
-      const spanSemi = Math.max(10, Math.min(30, p.zoomSemitones));
-      const labelGutter = 46;
+      const spanSemi = Math.max(8, Math.min(30, p.zoomSemitones));
+      const pxPerSemitone = height / spanSemi;
+      const labelGutter = 38;
       const plotW = Math.max(100, width - labelGutter);
       const isLessonMode = Boolean(p.targetBlocks && p.targetBlocks.length > 0 && p.lessonTimeMs !== null);
       const isSongMode = Boolean(p.referenceCurve && p.referenceCurve.length > 0 && p.referenceTimeMsRef);
@@ -162,7 +169,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         );
         if (activeBlock) {
           desiredCenter = activeBlock.octave * 12 + activeBlock.semitone;
-          desiredCenter = Math.max(2, Math.min(11, desiredCenter));
+          desiredCenter = Math.max(-2, Math.min(14, desiredCenter));
         }
       } else if (isSongMode && p.referenceCurve) {
         const activeRef = getReferencePitchAtTime(p.referenceCurve, refTimeMs);
@@ -177,14 +184,14 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         }
       } else if (latest && latest.semitonesFromSa !== null && now - latest.time < 600) {
         const sVal = latest.semitonesFromSa;
-        const margin = spanSemi * 0.28;
+        const margin = spanSemi * 0.25;
         if (sVal > viewCenterRef.current + spanSemi / 2 - margin) {
           desiredCenter = sVal - (spanSemi / 2 - margin);
         } else if (sVal < viewCenterRef.current - spanSemi / 2 + margin) {
           desiredCenter = sVal + (spanSemi / 2 - margin);
         }
       }
-      viewCenterRef.current += (desiredCenter - viewCenterRef.current) * 0.04;
+      viewCenterRef.current += (desiredCenter - viewCenterRef.current) * 0.06;
 
       const minSemi = viewCenterRef.current - spanSemi / 2;
       const maxSemi = viewCenterRef.current + spanSemi / 2;
@@ -202,10 +209,11 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Draw horizontal grid lines for active swaras
+      // Draw horizontal grid lines and adaptive non-overlapping swara labels
       const gridLines = getGridSwaraLines(minSemi, maxSemi, p.saFreq, p.tuningSystem, p.scaleMode);
+      const labelDensity =
+        pxPerSemitone >= 18 ? 'all12' : pxPerSemitone >= 12 ? 'shuddha' : 'anchors';
 
-      ctx.font = '600 12px "Inter", system-ui, sans-serif';
       ctx.textBaseline = 'middle';
 
       for (const line of gridLines) {
@@ -214,7 +222,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
         // Subtle horizontal band around Sa
         if (line.semitone === 0) {
-          const bandH = Math.max(8, (height / spanSemi) * 0.34);
+          const bandH = Math.max(8, pxPerSemitone * 0.34);
           ctx.fillStyle = 'rgba(245, 158, 11, 0.055)';
           ctx.fillRect(labelGutter, y - bandH / 2, plotW, bandH);
         }
@@ -239,27 +247,37 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Label in left gutter
+        // Draw swara label only if vertical spacing prevents overlap
+        const shouldDrawLabel =
+          labelDensity === 'all12'
+            ? true
+            : labelDensity === 'shuddha'
+            ? line.isShuddha
+            : line.isAnchor;
+
+        if (!shouldDrawLabel) continue;
+        if (y < 10 || y > height - 10) continue;
+
         const labelX = labelGutter * 0.5;
         ctx.fillStyle = line.isAnchor
           ? '#fbbf24'
           : line.isShuddha
-          ? 'rgba(226, 232, 240, 0.78)'
-          : 'rgba(148, 163, 184, 0.48)';
+          ? 'rgba(226, 232, 240, 0.82)'
+          : 'rgba(148, 163, 184, 0.52)';
         ctx.textAlign = 'center';
         ctx.font = line.isAnchor
-          ? '700 13px "Plus Jakarta Sans", "Inter", sans-serif'
-          : '500 11.5px "Inter", sans-serif';
+          ? '700 11px "Plus Jakarta Sans", "Inter", sans-serif'
+          : '500 11px "Inter", sans-serif';
         ctx.fillText(line.short, labelX, y);
 
-        // Crisp octave dot above/below swara label
+        // Crisp octave dot above/below swara label without colliding
         if (line.octave >= 1) {
           ctx.beginPath();
-          ctx.arc(labelX, y - 9.5, 1.6, 0, Math.PI * 2);
+          ctx.arc(labelX, y - 8, 1.3, 0, Math.PI * 2);
           ctx.fill();
         } else if (line.octave <= -1) {
           ctx.beginPath();
-          ctx.arc(labelX, y + 9.5, 1.6, 0, Math.PI * 2);
+          ctx.arc(labelX, y + 8, 1.3, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -347,7 +365,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.restore();
       }
 
-      // Draw extracted reference singer pitch curve (Song Practice cyan/gold guide line)
+      // Draw extracted reference singer pitch curve (Song Practice cyan guide line)
       if (isSongMode && p.referenceCurve && p.referenceCurve.length > 1) {
         ctx.save();
         ctx.beginPath();
@@ -377,15 +395,21 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           if (
             prev.frequency === null ||
             curr.frequency === null ||
-            curr.timeMs - prev.timeMs > 90
+            curr.timeMs - prev.timeMs > MAX_TIME_GAP_MS
           ) {
+            continue;
+          }
+
+          const prevSemi = getSemitonesFromSa(prev.frequency, p.saFreq);
+          const currSemi = getSemitonesFromSa(curr.frequency, p.saFreq);
+          if (Math.abs(currSemi - prevSemi) > MAX_SEMITONE_JUMP) {
             continue;
           }
 
           const x1 = playheadX + (prev.timeMs - refTimeMs) * pixelsPerMs;
           const x2 = playheadX + (curr.timeMs - refTimeMs) * pixelsPerMs;
-          const y1 = semiToY(getSemitonesFromSa(prev.frequency, p.saFreq));
-          const y2 = semiToY(getSemitonesFromSa(curr.frequency, p.saFreq));
+          const y1 = semiToY(prevSemi);
+          const y2 = semiToY(currSemi);
 
           const isPast = curr.timeMs < refTimeMs;
           ctx.beginPath();
@@ -393,7 +417,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           ctx.lineTo(x2, y2);
           ctx.strokeStyle = isPast
             ? 'rgba(56, 189, 248, 0.36)' // faded sky-cyan for sung portion
-            : 'rgba(56, 189, 248, 0.78)'; // bright cyan upcoming guide line
+            : 'rgba(56, 189, 248, 0.8)'; // bright cyan upcoming guide line
           ctx.lineWidth = isPast ? 3.5 : 4.2;
           ctx.shadowColor = isPast ? 'transparent' : 'rgba(56, 189, 248, 0.45)';
           ctx.shadowBlur = isPast ? 0 : 8;
@@ -436,7 +460,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           if (
             prev.semitonesFromSa === null ||
             curr.semitonesFromSa === null ||
-            curr.time - prev.time > 140
+            curr.time - prev.time > MAX_TIME_GAP_MS ||
+            Math.abs(curr.semitonesFromSa - prev.semitonesFromSa) > MAX_SEMITONE_JUMP
           ) {
             continue;
           }
@@ -614,9 +639,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   }, [pitchHistoryRef, showHud]);
 
   const handleZoomIn = () =>
-    updateSettings({ zoomSemitones: Math.max(10, settings.zoomSemitones - 4) });
+    setZoomSemitones((z) => Math.max(8, z - 3));
   const handleZoomOut = () =>
-    updateSettings({ zoomSemitones: Math.min(30, settings.zoomSemitones + 4) });
+    setZoomSemitones((z) => Math.min(28, z + 3));
 
   return (
     <div className="studio-card relative overflow-hidden rounded-2xl">

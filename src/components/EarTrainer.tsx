@@ -8,6 +8,7 @@ import {
   EyeOff,
   CheckCircle2,
   Play,
+  Square,
 } from 'lucide-react';
 import type { OctaveIndex, PitchSample } from '../types';
 import {
@@ -17,6 +18,7 @@ import {
   getSwaraFrequency,
   midiToNoteName,
 } from '../music/swaras';
+import { audioEngine } from '../audio/audioEngine';
 import { useApp } from '../context/AppContext';
 import { PitchGraph } from './PitchGraph';
 import { MicStatusBanner } from './MicStatusBanner';
@@ -27,8 +29,17 @@ interface TargetNote {
   octave: OctaveIndex;
 }
 
+interface ActiveVoice {
+  ctx: AudioContext;
+  oscillators: OscillatorNode[];
+  gain: GainNode;
+  cleanupNodes: AudioNode[];
+  stopTimer: number;
+}
+
 const HOLD_TARGET_MS = 800; // 0.8 seconds
 const TOLERANCE_CENTS = 20; // ±20 cents
+const NOTE_DURATION_SEC = 1.5; // Fixed 1.5s playback with smooth fade-out
 
 export const EarTrainer: React.FC = () => {
   const {
@@ -39,7 +50,7 @@ export const EarTrainer: React.FC = () => {
     tanpuraPlaying,
     toggleTanpura,
     startTanpura,
-    playReferenceNote,
+    stopTanpura,
     playSuccessChime,
     earStats,
     recordEarHit,
@@ -49,7 +60,7 @@ export const EarTrainer: React.FC = () => {
 
   const [target, setTarget] = useState<TargetNote>({ semitone: 0, octave: 0 });
   const [holdProgress, setHoldProgress] = useState(0); // 0..1
-  const [statusText, setStatusText] = useState('Tap "Play Note" to start your ear drill');
+  const [statusText, setStatusText] = useState('Tap "Play First Note" to start your ear drill');
   const [revealed, setRevealed] = useState(false);
   const [blindMode, setBlindMode] = useState(false);
   const [justScored, setJustScored] = useState(false);
@@ -60,6 +71,7 @@ export const EarTrainer: React.FC = () => {
   const lastFrameTimeRef = useRef<number | null>(null);
   const scoredLockRef = useRef(false);
   const nextRoundTimerRef = useRef<number | null>(null);
+  const activeVoiceRef = useRef<ActiveVoice | null>(null);
   const isMountedRef = useRef(true);
   const targetRef = useRef(target);
   targetRef.current = target;
@@ -69,17 +81,53 @@ export const EarTrainer: React.FC = () => {
   tuningRef.current = settings.tuningSystem;
   const hasStartedRef = useRef(hasStarted);
   hasStartedRef.current = hasStarted;
+  const refVolumeRef = useRef(settings.referenceVolume);
+  refVolumeRef.current = settings.referenceVolume;
+
+  const stopActiveNote = useCallback(() => {
+    const voice = activeVoiceRef.current;
+    if (!voice) return;
+    activeVoiceRef.current = null;
+
+    window.clearTimeout(voice.stopTimer);
+    try {
+      const now = voice.ctx.currentTime;
+      voice.gain.gain.cancelScheduledValues(now);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+      const stopAt = now + 0.05;
+      voice.oscillators.forEach((osc) => {
+        try {
+          osc.stop(stopAt);
+        } catch {
+          // Already stopped
+        }
+      });
+      window.setTimeout(() => {
+        voice.cleanupNodes.forEach((n) => {
+          try {
+            n.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        });
+      }, 80);
+    } catch {
+      // Ignore closed/suspended AudioContext
+    }
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      stopActiveNote();
       if (nextRoundTimerRef.current !== null) {
         window.clearTimeout(nextRoundTimerRef.current);
         nextRoundTimerRef.current = null;
       }
     };
-  }, []);
+  }, [stopActiveNote]);
 
   const pickRandomNote = useCallback(
     (avoidCurrent = true): TargetNote => {
@@ -104,19 +152,128 @@ export const EarTrainer: React.FC = () => {
 
   const playTarget = useCallback(
     async (note: TargetNote) => {
+      // Always cancel any currently playing note before starting a new one
+      stopActiveNote();
+
       try {
-        const freq = getSwaraFrequency(note.semitone, note.octave, saFreqRef.current, tuningRef.current);
-        // Always audible even if user muted harmonium guide in Lessons
-        await playReferenceNote(freq, 1.35, { ignoreMute: true, gainScale: 1.05 });
+        const ctx = await audioEngine.ensureContext();
+        if (!isMountedRef.current) return;
+
+        const freq = getSwaraFrequency(
+          note.semitone,
+          note.octave,
+          saFreqRef.current,
+          tuningRef.current
+        );
+
+        const now = ctx.currentTime + 0.01;
+        const attack = 0.045;
+        const release = 0.24;
+        const sustainEnd = now + NOTE_DURATION_SEC - release;
+        const peakGain = Math.max(0.28, refVolumeRef.current * 0.42);
+
+        const reedA = ctx.createOscillator();
+        reedA.type = 'sawtooth';
+        reedA.frequency.setValueAtTime(freq, now);
+        reedA.detune.setValueAtTime(-3.5, now);
+
+        const reedB = ctx.createOscillator();
+        reedB.type = 'sawtooth';
+        reedB.frequency.setValueAtTime(freq, now);
+        reedB.detune.setValueAtTime(3.5, now);
+
+        const body = ctx.createOscillator();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(freq, now);
+
+        const gA = ctx.createGain();
+        gA.gain.value = 0.2;
+        const gB = ctx.createGain();
+        gB.gain.value = 0.2;
+        const gBody = ctx.createGain();
+        gBody.gain.value = 0.55;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        const cutoff = Math.min(2600, Math.max(900, freq * 4.2));
+        filter.frequency.setValueAtTime(cutoff * 0.9, now);
+        filter.frequency.linearRampToValueAtTime(cutoff * 1.12, now + attack + 0.06);
+        filter.frequency.linearRampToValueAtTime(cutoff * 0.82, now + NOTE_DURATION_SEC);
+        filter.Q.value = 0.9;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(peakGain, now + attack);
+        env.gain.setValueAtTime(peakGain * 0.9, sustainEnd);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + NOTE_DURATION_SEC);
+
+        reedA.connect(gA);
+        reedB.connect(gB);
+        body.connect(gBody);
+        gA.connect(filter);
+        gB.connect(filter);
+        gBody.connect(filter);
+        filter.connect(env);
+        env.connect(ctx.destination);
+
+        const stopAt = now + NOTE_DURATION_SEC + 0.04;
+        reedA.start(now);
+        reedB.start(now);
+        body.start(now);
+        reedA.stop(stopAt);
+        reedB.stop(stopAt);
+        body.stop(stopAt);
+
+        const cleanupNodes: AudioNode[] = [reedA, reedB, body, gA, gB, gBody, filter, env];
+        const stopTimer = window.setTimeout(() => {
+          if (activeVoiceRef.current?.stopTimer === stopTimer) {
+            activeVoiceRef.current = null;
+          }
+          cleanupNodes.forEach((n) => {
+            try {
+              n.disconnect();
+            } catch {
+              // Already disconnected
+            }
+          });
+        }, Math.ceil((NOTE_DURATION_SEC + 0.12) * 1000));
+
+        activeVoiceRef.current = {
+          ctx,
+          oscillators: [reedA, reedB, body],
+          gain: env,
+          cleanupNodes,
+          stopTimer,
+        };
       } catch {
         // Ignore blocked audio context errors
       }
     },
-    [playReferenceNote]
+    [stopActiveNote]
   );
+
+  const stopSession = useCallback(() => {
+    stopActiveNote();
+    if (nextRoundTimerRef.current !== null) {
+      window.clearTimeout(nextRoundTimerRef.current);
+      nextRoundTimerRef.current = null;
+    }
+    if (tanpuraPlaying) {
+      stopTanpura();
+    }
+    holdAccumRef.current = 0;
+    lastFrameTimeRef.current = null;
+    scoredLockRef.current = false;
+    setHasStarted(false);
+    setJustScored(false);
+    setHoldProgress(0);
+    setLiveCentsToTarget(null);
+    setStatusText('Session stopped. Tap "Play First Note" to begin again.');
+  }, [stopActiveNote, tanpuraPlaying, stopTanpura]);
 
   const startNextRound = useCallback(
     async (countAsSkip = false) => {
+      stopActiveNote();
       if (nextRoundTimerRef.current !== null) {
         window.clearTimeout(nextRoundTimerRef.current);
         nextRoundTimerRef.current = null;
@@ -147,7 +304,7 @@ export const EarTrainer: React.FC = () => {
       setStatusText('Listen closely, then sing and hold it steady');
       await playTarget(next);
     },
-    [pickRandomNote, playTarget, resetEarStreak, tanpuraPlaying, startTanpura, micStatus, startMic]
+    [stopActiveNote, pickRandomNote, playTarget, resetEarStreak, tanpuraPlaying, startTanpura, micStatus, startMic]
   );
 
   // Evaluate live vocal pitch against hidden target swara
@@ -358,6 +515,15 @@ export const EarTrainer: React.FC = () => {
               >
                 <SkipForward className="h-4 w-4" />
                 Skip
+              </button>
+              <button
+                type="button"
+                id="btn-ear-stop"
+                onClick={stopSession}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-[0.98]"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                Stop
               </button>
             </>
           )}
