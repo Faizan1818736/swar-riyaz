@@ -168,38 +168,38 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={stopRecording}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[#F87171]/20 px-3.5 text-xs font-semibold text-red-100 ring-1 ring-[#F87171]/45 transition hover:bg-[#F87171]/30 active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[var(--brick-miss-soft)] px-3.5 text-xs font-semibold text-[var(--brick-miss)] ring-1 ring-[var(--brick-miss)]/45 transition hover:opacity-90 active:scale-[0.98]"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
-              Stop ({formatDuration(elapsedSec)})
+              <span className="tabular-nums">Stop ({formatDuration(elapsedSec)})</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => void startRecording()}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#F87171]/35 bg-[#F87171]/10 px-3.5 text-xs font-semibold text-[#F87171] transition hover:bg-[#F87171]/20 active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[var(--brick-miss)]/35 bg-[var(--brick-miss-soft)] px-3.5 text-xs font-semibold text-[var(--brick-miss)] transition hover:opacity-90 active:scale-[0.98]"
             >
-              <Circle className="h-3 w-3 fill-[#F87171] text-[#F87171]" />
+              <Circle className="h-3 w-3 fill-current" />
               {recordingUrl ? 'New Take' : 'Record Take'}
             </button>
           )}
 
           {isRecording && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#F87171]">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#F87171]" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--brick-miss)]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--brick-miss)]" />
               Recording mic…
             </span>
           )}
         </div>
 
         {!isRecording && !recordingUrl && !error && (
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[11px] text-[var(--text-muted)]">
             Capture your take for instant playback
           </span>
         )}
       </div>
 
-      {error && <p className="mt-2 text-xs text-[#F87171]">{error}</p>}
+      {error && <p className="mt-2 text-xs text-[var(--brick-miss)]">{error}</p>}
 
       {recordingUrl && !isRecording && (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -212,7 +212,7 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-medium text-[#7DD3FC] transition hover:border-[#38BDF8]/50"
+              className="glass-pill inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[var(--accent-secondary)] transition hover:border-[var(--border-strong)]"
               title="Download recording"
             >
               <Download className="h-3.5 w-3.5" />
@@ -221,7 +221,7 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={clearTake}
-              className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-400 transition hover:border-[#F87171]/40 hover:text-[#F87171]"
+              className="glass-pill inline-flex h-[36px] w-[36px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition hover:text-[var(--brick-miss)]"
               aria-label="Discard recording"
               title="Discard take"
             >

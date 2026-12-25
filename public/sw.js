@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocalab-v5';
+const CACHE_NAME = 'vocalab-v6';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icons/icon.svg'];
 
 self.addEventListener('install', (event) => {

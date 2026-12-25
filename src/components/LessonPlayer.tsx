@@ -616,13 +616,13 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
   const fullscreenControls = (
     <>
-      <span className="rounded-lg bg-[#0D1524] px-2 py-1 font-mono text-[11px] font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+      <span className="tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--brick-hit)]">
         {liveOnPitchPct !== null ? `${liveOnPitchPct}% On Pitch` : '—'}
       </span>
       <button
         type="button"
         onClick={handleHearActiveNote}
-        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0D1524] px-2 text-[11px] font-semibold text-[#7DD3FC] ring-1 ring-[#1C2B45]"
+        className="btn-studio-secondary inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[var(--accent-secondary)]"
       >
         <Volume2 className="h-3.5 w-3.5" />
         Cue
@@ -630,19 +630,21 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       <button
         type="button"
         onClick={() => void handleTogglePlay()}
-        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#38BDF8] px-2.5 text-[11px] font-semibold text-[#05080F]"
+        className="btn-studio-primary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
       >
         {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
         {isPlaying ? 'Pause' : 'Play'}
       </button>
-      <div className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]">
+      <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
         {SPEED_OPTIONS.map((sp) => (
           <button
             key={sp}
             type="button"
             onClick={() => setSpeed(sp)}
-            className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-              speed === sp ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400'
+            className={`tabular-nums rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+              speed === sp
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {sp}x
@@ -665,26 +667,26 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               stopMic();
               onBack();
             }}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#1C2B45] bg-[#0D1524] text-slate-300 transition hover:border-[#38BDF8]/50 hover:text-white"
+            className="glass-pill inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--text-primary)]"
             aria-label="Back to chapters"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7DD3FC]">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-secondary)]">
                 Stage {chapterMeta.id} · Lesson {lesson.number}
               </span>
               {isAlreadyCompleted && !weakDrillNote && (
-                <span className="rounded-full bg-[#34D399]/15 px-2 py-0.5 text-[10px] font-semibold text-[#34D399] ring-1 ring-[#34D399]/35">
+                <span className="rounded-full bg-[var(--brick-hit)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--brick-hit)] ring-1 ring-[var(--brick-hit)]/35">
                   Done
                 </span>
               )}
             </div>
-            <h1 className="truncate font-display text-lg font-bold leading-tight text-slate-100">
+            <h1 className="truncate font-display text-lg font-bold leading-tight text-[var(--text-primary)]">
               {titleText}
             </h1>
-            <p className="truncate text-[11px] text-slate-400">
+            <p className="tabular-nums truncate text-[11px] text-[var(--text-secondary)]">
               {classical ? 'Sa' : 'Key'} = {midiToNoteName(settings.rootSaMidi)} · Tolerance ±
               {BRICK_TOLERANCE_CENTS}¢
             </p>
@@ -693,7 +695,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Mode Toggle: Brick Runway | Hold & Wait */}
-          <div className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]">
+          <div className="glass-pill inline-flex rounded-xl p-0.5">
             <button
               type="button"
               id="btn-lesson-mode-runway"
@@ -704,8 +706,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               }}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 mode === 'runway'
-                  ? 'bg-[#38BDF8] text-[#05080F]'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               Brick Runway
@@ -721,8 +723,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               }}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 mode === 'hold'
-                  ? 'bg-[#38BDF8] text-[#05080F]'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               Hold &amp; Wait
@@ -734,8 +736,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
             onClick={() => void toggleTanpura()}
             className={`inline-flex min-h-[34px] items-center rounded-xl px-2.5 text-xs font-semibold transition ${
               tanpuraPlaying
-                ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-                : 'bg-[#0D1524] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40'
+                ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {classical ? (tanpuraPlaying ? 'Tanpura On' : 'Tanpura') : tanpuraPlaying ? 'Drone On' : 'Drone'}
@@ -746,10 +748,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       <MicStatusBanner compact />
 
       {weakDrillNote && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-3 py-2 text-xs text-[#BAE6FD]">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-3 py-2 text-xs text-[var(--accent-secondary)]">
           <span>
             Focused drill on <strong>{weakDrillNote.westernNote}</strong> (was{' '}
-            {weakDrillNote.accuracyPct}% on pitch)
+            <span className="tabular-nums">{weakDrillNote.accuracyPct}%</span> on pitch)
           </span>
           <button
             type="button"
@@ -757,7 +759,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               setWeakDrillNote(null);
               resetRunwayTake(false);
             }}
-            className="font-semibold text-[#38BDF8] hover:text-white"
+            className="font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)]"
           >
             Back to Lesson
           </button>
@@ -767,7 +769,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       {/* ─── MODE 1: Minimalist Cinema Brick Runway (Default) ─── */}
       {mode === 'runway' && (
         <div className="flex flex-col gap-3">
-          <div className="overflow-hidden rounded-2xl border border-[#1C2B45] bg-black shadow-2xl">
+          <div className="glass-card overflow-hidden rounded-2xl !bg-black shadow-2xl">
             <PitchGraph
               scaleModeOverride={lesson.scaleMode}
               targetBricks={bricks}
@@ -792,13 +794,13 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
 
           {/* Compact Runway Transport Deck */}
-          <div className="studio-card flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3">
+          <div className="glass-card flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 id="btn-lesson-runway-play"
                 onClick={() => void handleTogglePlay()}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#38BDF8] px-4 text-sm font-semibold text-[#05080F] shadow-lg shadow-[#38BDF8]/25 transition hover:bg-[#7DD3FC]"
+                className="btn-studio-primary inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition"
               >
                 {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
                 {isPlaying ? 'Pause' : 'Start Runway'}
@@ -808,7 +810,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 type="button"
                 id="btn-lesson-hear-note"
                 onClick={handleHearActiveNote}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-[#7DD3FC] transition hover:border-[#38BDF8]/50"
+                className="btn-studio-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--accent-secondary)] transition"
               >
                 <Volume2 className="h-4 w-4" />
                 Hear Note
@@ -817,7 +819,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => resetRunwayTake(false)}
-                className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-400 transition hover:text-[#7DD3FC]"
+                className="btn-studio-secondary inline-flex h-[40px] w-[40px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition hover:text-[var(--accent-secondary)]"
                 aria-label="Restart runway"
                 title="Restart"
               >
@@ -827,14 +829,16 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               {/* Speed selector: 0.7x / 1.0x / 1.25x */}
-              <div className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]">
+              <div className="glass-pill inline-flex rounded-xl p-0.5">
                 {SPEED_OPTIONS.map((sp) => (
                   <button
                     key={sp}
                     type="button"
                     onClick={() => setSpeed(sp)}
-                    className={`rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
-                      speed === sp ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400 hover:text-slate-200'
+                    className={`tabular-nums rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
+                      speed === sp
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {sp}x
@@ -842,7 +846,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 ))}
               </div>
 
-              <span className="rounded-lg bg-[#05080F] px-2.5 py-1.5 font-mono text-xs font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+              <span className="glass-pill tabular-nums rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold text-[var(--brick-hit)]">
                 {liveOnPitchPct !== null ? `${liveOnPitchPct}%` : '—'}
               </span>
 
@@ -850,7 +854,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 type="button"
                 id="btn-lesson-fullscreen"
                 onClick={() => setFullscreenOpen(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/20"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-3 text-xs font-semibold text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/65"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 Fullscreen
@@ -880,10 +884,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     onClick={() => jumpToStep(idx)}
                     className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition ${
                       isCurrent
-                        ? 'border-[#38BDF8] bg-[#38BDF8] text-[#05080F]'
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-text)]'
                         : isDone
-                        ? 'border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]'
-                        : 'border-[#1C2B45] bg-[#0D1524] text-slate-300'
+                        ? 'border-[var(--brick-hit)]/40 bg-[var(--brick-hit)]/15 text-[var(--brick-hit)]'
+                        : 'glass-pill border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
                     {labelMode === 'both' || labelMode === 'swara' ? (
@@ -895,14 +899,14 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     )}
                   </button>
                   {idx < lesson.steps.length - 1 && (
-                    <span className="shrink-0 text-[10px] text-slate-600">→</span>
+                    <span className="shrink-0 text-[10px] text-[var(--text-muted)]">→</span>
                   )}
                 </React.Fragment>
               );
             })}
           </div>
 
-          <div className="studio-card rounded-2xl p-4">
+          <div className="glass-card rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
@@ -912,7 +916,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                       cy="52"
                       r={ringRadius}
                       fill="none"
-                      stroke="rgba(125,211,252,0.12)"
+                      stroke="rgba(255,255,255,0.1)"
                       strokeWidth="7"
                     />
                     <circle
@@ -920,7 +924,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                       cy="52"
                       r={ringRadius}
                       fill="none"
-                      stroke={isLockedIn ? '#34D399' : '#38BDF8'}
+                      stroke={isLockedIn ? 'var(--brick-hit)' : 'var(--accent-primary)'}
                       strokeWidth="7"
                       strokeLinecap="round"
                       strokeDasharray={ringCircumference}
@@ -931,32 +935,32 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <span
                       className={`font-mono text-xl font-bold ${
-                        isLockedIn ? 'text-[#34D399]' : 'text-[#7DD3FC]'
+                        isLockedIn ? 'text-[var(--brick-hit)]' : 'text-[var(--accent-secondary)]'
                       }`}
                     >
                       {labelMode === 'swara' ? currentSwaraInfo.short : currentSwaraInfo.westernNote}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="tabular-nums font-mono text-[10px] text-[var(--text-secondary)]">
                       {Math.round(holdProgress * 100)}%
                     </span>
                   </div>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                  <p className="tabular-nums text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
                     Step {stepIdx + 1} of {lesson.steps.length}
                   </p>
-                  <h2 className="font-display text-xl font-bold text-slate-100">
+                  <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
                     Hold {currentSwaraInfo.westernNote}
                     {classical ? ` · ${currentSwaraInfo.short}` : ''}
                   </h2>
-                  <p className="font-mono text-xs text-slate-400">
+                  <p className="tabular-nums font-mono text-xs text-[var(--text-secondary)]">
                     {currentTargetFreq.toFixed(1)} Hz · {holdElapsedSec.toFixed(1)}s /{' '}
                     {currentStep.holdSec.toFixed(1)}s
                   </p>
                   {liveCents !== null && (
                     <p
-                      className={`mt-1 text-xs font-semibold ${
-                        isLockedIn ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                      className={`tabular-nums mt-1 text-xs font-semibold ${
+                        isLockedIn ? 'text-[var(--brick-hit)]' : 'text-[var(--pitch-close)]'
                       }`}
                     >
                       {isLockedIn
@@ -973,10 +977,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => void (micStatus === 'active' ? stopMic() : startMic())}
-                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold ${
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
                     micStatus === 'active'
-                      ? 'bg-[#34D399]/15 text-[#34D399] ring-1 ring-[#34D399]/45'
-                      : 'bg-[#38BDF8] text-[#05080F]'
+                      ? 'bg-[var(--brick-hit)]/15 text-[var(--brick-hit)] ring-1 ring-[var(--brick-hit)]/45'
+                      : 'btn-studio-primary'
                   }`}
                 >
                   {micStatus === 'active' ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -985,7 +989,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 <button
                   type="button"
                   onClick={handleHearActiveNote}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-[#7DD3FC]"
+                  className="btn-studio-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--accent-secondary)]"
                 >
                   <Volume2 className="h-4 w-4" />
                   Hear Note
@@ -994,7 +998,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   type="button"
                   disabled={stepIdx === 0}
                   onClick={() => jumpToStep(stepIdx - 1)}
-                  className="inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-300 disabled:opacity-40"
+                  className="btn-studio-secondary inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl text-[var(--text-secondary)] disabled:opacity-40"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -1002,7 +1006,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   type="button"
                   disabled={stepIdx >= lesson.steps.length - 1}
                   onClick={() => jumpToStep(stepIdx + 1)}
-                  className="inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-300 disabled:opacity-40"
+                  className="btn-studio-secondary inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl text-[var(--text-secondary)] disabled:opacity-40"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>

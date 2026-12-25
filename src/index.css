@@ -4,18 +4,111 @@
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
 
-  --color-studio-bg: #05080f;
-  --color-studio-surface: #0d1524;
-  --color-studio-elevated: #111c30;
-  --color-studio-border: #1c2b45;
-  --color-studio-accent: #38bdf8;
-  --color-studio-ice: #7dd3fc;
-  --color-studio-gold: #38bdf8;
-  --color-studio-gold-soft: #7dd3fc;
-  --color-studio-emerald: #34d399;
-  --color-studio-amber: #fbbf24;
-  --color-studio-red: #f87171;
+/* ─── Default Palette: Studio Coral (Warm Analog Studio) ─── */
+:root,
+[data-theme="studio-coral"] {
+  --bg-base: #09090B;
+  --bg-surface: #131317;
+  --bg-elevated: #1B1B22;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #FF6B4A;
+  --accent-primary-hover: #FF7E60;
+  --accent-primary-soft: rgba(255, 107, 74, 0.16);
+  --accent-glow: rgba(255, 107, 74, 0.30);
+  --ambient-primary: rgba(255, 107, 74, 0.155);
+  --ambient-secondary: rgba(245, 194, 139, 0.105);
+  --accent-secondary: #F5C28B;
+  --accent-text: #09090B;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --brick-upcoming: #FF7A59;
+  --brick-hit: #34D399;
+  --brick-miss: #F43F5E;
+  --pitch-close: #FBBF24;
+  --brick-hit-soft: rgba(52, 211, 153, 0.16);
+  --brick-miss-soft: rgba(244, 63, 94, 0.16);
+}
+
+/* ─── Midnight Violet (Late-Night Indie Studio) ─── */
+[data-theme="midnight-violet"] {
+  --bg-base: #07060D;
+  --bg-surface: #110F1D;
+  --bg-elevated: #19162B;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #8B5CF6;
+  --accent-primary-hover: #9D74F7;
+  --accent-primary-soft: rgba(139, 92, 246, 0.18);
+  --accent-glow: rgba(139, 92, 246, 0.34);
+  --ambient-primary: rgba(139, 92, 246, 0.16);
+  --ambient-secondary: rgba(196, 181, 253, 0.105);
+  --accent-secondary: #C4B5FD;
+  --accent-text: #FFFFFF;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --brick-upcoming: #A78BFA;
+  --brick-hit: #2DD4BF;
+  --brick-miss: #FB7185;
+  --pitch-close: #FBBF24;
+  --brick-hit-soft: rgba(45, 212, 191, 0.16);
+  --brick-miss-soft: rgba(251, 113, 133, 0.16);
+}
+
+/* ─── Carbon Champagne (Minimalist Mastering Console) ─── */
+[data-theme="carbon-champagne"] {
+  --bg-base: #08090A;
+  --bg-surface: #121417;
+  --bg-elevated: #1B1E23;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #E2C285;
+  --accent-primary-hover: #ECD29E;
+  --accent-primary-soft: rgba(226, 194, 133, 0.16);
+  --accent-glow: rgba(226, 194, 133, 0.26);
+  --ambient-primary: rgba(226, 194, 133, 0.145);
+  --ambient-secondary: rgba(245, 230, 200, 0.095);
+  --accent-secondary: #F5E6C8;
+  --accent-text: #09090B;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --brick-upcoming: #E2C285;
+  --brick-hit: #22C55E;
+  --brick-miss: #F43F5E;
+  --pitch-close: #FBBF24;
+  --brick-hit-soft: rgba(34, 197, 94, 0.16);
+  --brick-miss-soft: rgba(244, 63, 94, 0.16);
+}
+
+/* ─── Velvet Crimson (Acoustic Concert Hall) ─── */
+[data-theme="velvet-crimson"] {
+  --bg-base: #0A0608;
+  --bg-surface: #150E12;
+  --bg-elevated: #20151B;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #E11D48;
+  --accent-primary-hover: #F43F5E;
+  --accent-primary-soft: rgba(225, 29, 72, 0.18);
+  --accent-glow: rgba(225, 29, 72, 0.32);
+  --ambient-primary: rgba(225, 29, 72, 0.16);
+  --ambient-secondary: rgba(253, 164, 175, 0.10);
+  --accent-secondary: #FDA4AF;
+  --accent-text: #FFFFFF;
+  --text-primary: #F4F4F5;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --brick-upcoming: #F59E9E;
+  --brick-hit: #34D399;
+  --brick-miss: #FB7185;
+  --pitch-close: #FBBF24;
+  --brick-hit-soft: rgba(52, 211, 153, 0.16);
+  --brick-miss-soft: rgba(251, 113, 133, 0.16);
 }
 
 @layer base {
@@ -23,8 +116,8 @@
   body,
   #root {
     height: 100%;
-    background-color: #05080f;
-    color: #f1f5f9;
+    background-color: var(--bg-base);
+    color: var(--text-primary);
     font-family: var(--font-sans);
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
@@ -40,20 +133,143 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Obsidian & Ice-Blue studio surface cards */
+/* Static GPU-light ambient studio glows so frosted glass actually refracts light */
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(ellipse 68% 52% at 92% 6%, var(--ambient-primary), transparent 68%),
+    radial-gradient(ellipse 58% 48% at 6% 44%, var(--ambient-secondary), transparent 70%),
+    radial-gradient(ellipse 64% 50% at 88% 92%, var(--ambient-primary), transparent 70%);
+}
+
+/* ─── Frosted Glass (Glassmorphism) Utilities ─── */
+.glass-card,
 .studio-card {
-  background: linear-gradient(180deg, rgba(16, 26, 44, 0.94) 0%, rgba(13, 21, 36, 0.98) 100%);
-  border: 1px solid #1c2b45;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(125, 211, 252, 0.06);
+  background: rgba(18, 18, 24, 0.56);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.glass-dock {
+  background: rgba(14, 14, 20, 0.72);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+.glass-pill {
+  background: rgba(255, 255, 255, 0.07);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-modal {
+  background: rgba(16, 16, 22, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 20px 48px rgba(0, 0, 0, 0.58);
+}
+
+/* [data-glass="off"] fallback: crisp opaque surfaces with zero layout shift */
+[data-glass="off"] .glass-card,
+[data-glass="off"] .studio-card {
+  background: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+[data-glass="off"] .glass-dock {
+  background: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+}
+
+[data-glass="off"] .glass-pill {
+  background: var(--bg-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+[data-glass="off"] .glass-modal {
+  background: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* Tactile primary CTA button with subtle gradient & outer glow */
+.btn-studio-primary {
+  background: linear-gradient(
+    180deg,
+    var(--accent-primary-hover) 0%,
+    var(--accent-primary) 100%
+  );
+  color: var(--accent-text);
+  box-shadow:
+    0 6px 20px var(--accent-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-studio-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-studio-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Understated dark-glass secondary control */
+.btn-studio-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-studio-secondary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Numeric stability for Hz, cents, timers, and scores */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom studio range sliders */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
+  height: 5px;
   border-radius: 9999px;
-  background: #1c2b45;
+  background: rgba(255, 255, 255, 0.14);
   outline: none;
   cursor: pointer;
 }
@@ -61,37 +277,37 @@ input[type="range"].studio-slider {
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
-  background: #38bdf8;
-  border: 2px solid #05080f;
-  box-shadow: 0 1px 8px rgba(56, 189, 248, 0.5);
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-base);
+  box-shadow: 0 2px 10px var(--accent-glow);
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb:hover,
 input[type="range"].studio-slider::-webkit-slider-thumb:active {
-  transform: scale(1.12);
-  background: #7dd3fc;
+  transform: scale(1.14);
+  background: var(--accent-primary-hover);
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
-  background: #38bdf8;
-  border: 2px solid #05080f;
-  box-shadow: 0 1px 8px rgba(56, 189, 248, 0.5);
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-base);
+  box-shadow: 0 2px 10px var(--accent-glow);
   cursor: pointer;
 }
 
 input[type="range"].studio-slider:disabled {
-  opacity: 0.42;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* Thin scrollbar for desktop panels */
+/* Thin neutral scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -102,10 +318,10 @@ input[type="range"].studio-slider:disabled {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(125, 211, 252, 0.18);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(125, 211, 252, 0.34);
+  background: rgba(255, 255, 255, 0.24);
 }

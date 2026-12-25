@@ -94,17 +94,17 @@ export const StabilityPanel: React.FC = () => {
   }, [enabled, subscribePitch, updateBestBreathHold]);
 
   return (
-    <div className="studio-card rounded-2xl p-4">
+    <div className="glass-card rounded-2xl p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
             <Wind className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
               {classical ? 'Kharaj & Stability Mode' : 'Low Range & Stability Mode'}
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-[var(--text-muted)]">
               Breath hold timer &amp; live cents variance
             </p>
           </div>
@@ -116,7 +116,7 @@ export const StabilityPanel: React.FC = () => {
           aria-checked={enabled}
           onClick={() => setEnabled((v) => !v)}
           className={`relative h-6.5 w-11 shrink-0 rounded-full transition ${
-            enabled ? 'bg-[#38BDF8]' : 'bg-[#1C2B45]'
+            enabled ? 'bg-[var(--accent-primary)]' : 'bg-white/[0.14]'
           }`}
         >
           <span
@@ -128,50 +128,49 @@ export const StabilityPanel: React.FC = () => {
       </div>
 
       {enabled && (
-        <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-[#1C2B45] pt-3.5">
-          {/* Live Breath Hold */}
-          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
-            <p className="text-[10px] uppercase tracking-wider text-slate-400">Breath Hold</p>
-            <p className="mt-0.5 font-mono text-lg font-bold text-[#7DD3FC]">
+        <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-3.5">
+          <div className="rounded-xl bg-black/35 px-3 py-2.5 ring-1 ring-[var(--border-subtle)]">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+              Breath Hold
+            </p>
+            <p className="tabular-nums mt-0.5 font-mono text-lg font-bold text-[var(--accent-secondary)]">
               {holdSec.toFixed(1)}s
             </p>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-[var(--text-muted)]">
               {micStatus === 'active' ? `Note: ${activeNoteName}` : 'Mic paused'}
             </p>
           </div>
 
-          {/* Personal Best */}
-          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
-            <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-400">
-              <Trophy className="h-3 w-3 text-[#7DD3FC]" />
+          <div className="rounded-xl bg-black/35 px-3 py-2.5 ring-1 ring-[var(--border-subtle)]">
+            <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+              <Trophy className="h-3 w-3 text-[var(--accent-primary)]" />
               Best
             </p>
-            <p className="mt-0.5 font-mono text-lg font-bold text-slate-100">
+            <p className="tabular-nums mt-0.5 font-mono text-lg font-bold text-[var(--text-primary)]">
               {bestBreathHoldSec.toFixed(1)}s
             </p>
-            <p className="text-[10px] text-slate-500">Saved locally</p>
+            <p className="text-[10px] text-[var(--text-muted)]">Saved locally</p>
           </div>
 
-          {/* Stability Score */}
-          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
-            <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-400">
-              <Activity className="h-3 w-3 text-[#34D399]" />
+          <div className="rounded-xl bg-black/35 px-3 py-2.5 ring-1 ring-[var(--border-subtle)]">
+            <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+              <Activity className="h-3 w-3 text-[var(--brick-hit)]" />
               Stability
             </p>
             <p
-              className={`mt-0.5 font-mono text-lg font-bold ${
+              className={`tabular-nums mt-0.5 font-mono text-lg font-bold ${
                 stabilityScore === null
-                  ? 'text-slate-500'
+                  ? 'text-[var(--text-muted)]'
                   : stabilityScore >= 82
-                  ? 'text-[#34D399]'
+                  ? 'text-[var(--brick-hit)]'
                   : stabilityScore >= 60
-                  ? 'text-[#FBBF24]'
-                  : 'text-[#F87171]'
+                  ? 'text-[var(--pitch-close)]'
+                  : 'text-[var(--brick-miss)]'
               }`}
             >
               {stabilityScore !== null ? `${stabilityScore}%` : '—'}
             </p>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-[var(--text-muted)]">
               {stabilityScore === null
                 ? 'Hold steady'
                 : stabilityScore >= 82

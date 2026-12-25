@@ -817,10 +817,10 @@ export const SongPracticePage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="font-display text-xl font-bold tracking-tight text-slate-100 sm:text-2xl">
+          <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
             Song Practice
           </h1>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
             Upload vocals or a song, isolate pitch, slow down without changing key, and match the
             singer live.
           </p>
@@ -830,14 +830,16 @@ export const SongPracticePage: React.FC = () => {
         <div
           className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
             inRangeNow === true
-              ? 'border-[#34D399]/45 bg-[#34D399]/15 text-[#34D399]'
+              ? 'border-[var(--brick-hit)]/45 bg-[var(--brick-hit)]/15 text-[var(--brick-hit)]'
               : inRangeNow === false
-              ? 'border-[#FBBF24]/40 bg-[#FBBF24]/10 text-[#FBBF24]'
-              : 'border-[#1C2B45] bg-[#0D1524] text-slate-300'
+              ? 'border-[var(--pitch-close)]/40 bg-[var(--pitch-close)]/10 text-[var(--pitch-close)]'
+              : 'glass-pill text-[var(--text-secondary)]'
           }`}
         >
-          <span className="text-[10px] uppercase tracking-wider text-slate-400">Match</span>
-          <span className="font-mono text-sm font-bold">
+          <span className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+            Match
+          </span>
+          <span className="tabular-nums font-mono text-sm font-bold">
             {matchAccuracy !== null ? `${matchAccuracy}%` : '—'}
           </span>
         </div>
@@ -849,18 +851,18 @@ export const SongPracticePage: React.FC = () => {
       <div className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Pitch Engine
             </span>
-            <div className="inline-flex rounded-xl bg-[#05080F] p-1 ring-1 ring-[#1C2B45]">
+            <div className="glass-pill inline-flex rounded-xl p-1">
               <button
                 type="button"
                 id="btn-engine-swiftf0"
                 onClick={() => handleEngineChange('swiftf0')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   pitchEngine === 'swiftf0'
-                    ? 'bg-[#38BDF8] text-[#05080F]'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Cpu className="h-3.5 w-3.5" />
@@ -872,8 +874,8 @@ export const SongPracticePage: React.FC = () => {
                 onClick={() => handleEngineChange('yin')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   pitchEngine === 'yin'
-                    ? 'bg-[#38BDF8] text-[#05080F]'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Zap className="h-3.5 w-3.5" />
@@ -886,7 +888,7 @@ export const SongPracticePage: React.FC = () => {
             href="https://vocalremover.org"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-3 text-xs font-medium text-[#7DD3FC] transition hover:border-[#38BDF8]/50"
+            className="glass-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/50"
           >
             Split Vocals / Music
             <ExternalLink className="h-3 w-3" />
@@ -895,10 +897,10 @@ export const SongPracticePage: React.FC = () => {
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Vocal Range
             </span>
-            <div className="inline-flex rounded-xl bg-[#05080F] p-1 ring-1 ring-[#1C2B45]">
+            <div className="glass-pill inline-flex rounded-xl p-1">
               {(['low', 'high'] as const).map((id) => (
                 <button
                   key={id}
@@ -907,8 +909,8 @@ export const SongPracticePage: React.FC = () => {
                   onClick={() => handleVocalRangeChange(id)}
                   className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     vocalRange === id
-                      ? 'bg-[#38BDF8] text-[#05080F]'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {VOCAL_RANGES[id].label}
@@ -922,10 +924,10 @@ export const SongPracticePage: React.FC = () => {
               id="badge-pitch-engine-status"
               className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${
                 engineStatus.kind === 'swiftf0'
-                  ? 'bg-[#34D399]/15 text-[#34D399] ring-[#34D399]/35'
+                  ? 'bg-[var(--brick-hit)]/15 text-[var(--brick-hit)] ring-[var(--brick-hit)]/35'
                   : engineStatus.kind === 'fallback'
-                  ? 'bg-[#FBBF24]/15 text-[#FBBF24] ring-[#FBBF24]/40'
-                  : 'bg-[#0D1524] text-slate-300 ring-[#1C2B45]'
+                  ? 'bg-[var(--pitch-close)]/15 text-[var(--pitch-close)] ring-[var(--pitch-close)]/40'
+                  : 'glass-pill text-[var(--text-secondary)] ring-[var(--border-subtle)]'
               }`}
               title={
                 engineStatus.kind === 'fallback'
@@ -938,10 +940,10 @@ export const SongPracticePage: React.FC = () => {
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   engineStatus.kind === 'swiftf0'
-                    ? 'bg-[#34D399]'
+                    ? 'bg-[var(--brick-hit)]'
                     : engineStatus.kind === 'fallback'
-                    ? 'bg-[#FBBF24]'
-                    : 'bg-slate-400'
+                    ? 'bg-[var(--pitch-close)]'
+                    : 'bg-[var(--text-muted)]'
                 }`}
               />
               <span className="truncate">
@@ -958,19 +960,19 @@ export const SongPracticePage: React.FC = () => {
 
       {/* Upload Cards (Vocals + Optional Background Music) */}
       <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="studio-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[#38BDF8]/50">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-[#38BDF8]/30">
+        <label className="glass-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[var(--accent-primary)]/50">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/30">
             <Mic className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-slate-200">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
               {vocalFileName ? 'Vocals / Song Loaded' : 'Upload Vocals or Song'}
             </p>
-            <p className="truncate text-[11px] text-slate-400">
+            <p className="truncate text-[11px] text-[var(--text-secondary)]">
               {vocalFileName || 'MP3 or WAV (required for pitch guide)'}
             </p>
           </div>
-          <Upload className="h-4 w-4 shrink-0 text-slate-400" />
+          <Upload className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
           <input
             type="file"
             accept="audio/*,.mp3,.wav,.m4a"
@@ -979,19 +981,19 @@ export const SongPracticePage: React.FC = () => {
           />
         </label>
 
-        <label className="studio-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[#38BDF8]/50">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#7DD3FC]/15 text-[#7DD3FC] ring-1 ring-[#7DD3FC]/30">
+        <label className="glass-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[var(--accent-primary)]/50">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[var(--accent-secondary)] ring-1 ring-[var(--border-strong)]">
             <Music className="h-4.5 w-4.5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-slate-200">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
               {bgFileName ? 'Instrumental Loaded' : 'Upload Background Music'}
             </p>
-            <p className="truncate text-[11px] text-slate-400">
+            <p className="truncate text-[11px] text-[var(--text-secondary)]">
               {bgFileName || 'Optional instrumental stem (MP3/WAV)'}
             </p>
           </div>
-          <Upload className="h-4 w-4 shrink-0 text-slate-400" />
+          <Upload className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
           <input
             type="file"
             accept="audio/*,.mp3,.wav,.m4a"
@@ -1003,35 +1005,37 @@ export const SongPracticePage: React.FC = () => {
 
       {/* Extraction progress / Auto-Detect Key banner */}
       {(isScanning || scanError || detectedSa) && (
-        <div className="studio-card rounded-2xl px-4 py-3">
+        <div className="glass-card rounded-2xl px-4 py-3">
           {isScanning ? (
             <div>
               <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-2 font-medium text-[#7DD3FC]">
+                <span className="inline-flex items-center gap-2 font-medium text-[var(--accent-secondary)]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   Scanning pitch with {activeEngineLabel}…
                 </span>
-                <span className="font-mono text-slate-400">
+                <span className="tabular-nums font-mono text-[var(--text-secondary)]">
                   {Math.round(scanProgress * 100)}%
                 </span>
               </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#05080F]">
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50">
                 <div
-                  className="h-full rounded-full bg-[#38BDF8] transition-[width] duration-150"
+                  className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-150"
                   style={{ width: `${Math.round(scanProgress * 100)}%` }}
                 />
               </div>
             </div>
           ) : scanError ? (
-            <p className="text-xs text-[#F87171]">{scanError}</p>
+            <p className="text-xs text-[var(--brick-miss)]">{scanError}</p>
           ) : detectedSa ? (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 text-xs text-slate-300">
-                <Sparkles className="h-4 w-4 text-[#7DD3FC]" />
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Sparkles className="h-4 w-4 text-[var(--accent-secondary)]" />
                 <span>
                   Detected song key:{' '}
-                  <strong className="font-mono text-[#7DD3FC]">{detectedSa.noteLabel}</strong>{' '}
-                  <span className="text-slate-500">
+                  <strong className="font-mono text-[var(--accent-secondary)]">
+                    {detectedSa.noteLabel}
+                  </strong>{' '}
+                  <span className="tabular-nums text-[var(--text-muted)]">
                     ({detectedSa.confidence}% confidence · Current{' '}
                     {settings.showClassicalTerms ? 'Sa' : 'Key'}:{' '}
                     {midiToNoteName(settings.rootSaMidi)})
@@ -1043,8 +1047,8 @@ export const SongPracticePage: React.FC = () => {
                 onClick={applyDetectedSa}
                 className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
                   saApplied
-                    ? 'bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/35'
-                    : 'bg-[#38BDF8] text-[#05080F] hover:bg-[#7DD3FC]'
+                    ? 'bg-[var(--brick-hit)]/20 text-[var(--brick-hit)] ring-1 ring-[var(--brick-hit)]/35'
+                    : 'btn-studio-primary'
                 }`}
               >
                 {saApplied ? (
@@ -1062,7 +1066,7 @@ export const SongPracticePage: React.FC = () => {
       )}
 
       {/* Minimalist Cinema Brick Runway + Bottom Full-Track Melody Minimap */}
-      <div className="overflow-hidden rounded-2xl border border-[#1C2B45] bg-black shadow-2xl">
+      <div className="glass-card overflow-hidden rounded-2xl !bg-black shadow-2xl">
         <PitchGraph
           targetBricks={songBricks}
           referenceCurve={referenceCurve}
@@ -1097,7 +1101,7 @@ export const SongPracticePage: React.FC = () => {
             id="btn-song-fullscreen"
             onClick={() => setFullscreenOpen(true)}
             disabled={!vocalUrl}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/20 disabled:opacity-45"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-3 text-xs font-semibold text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/65 disabled:opacity-45"
           >
             <Maximize2 className="h-3.5 w-3.5" />
             Fullscreen
@@ -1107,10 +1111,10 @@ export const SongPracticePage: React.FC = () => {
             type="button"
             id="btn-song-lyrics"
             onClick={() => setLyricsOpen((v) => !v)}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+            className={`glass-pill inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
               lyricsOpen || parsedLyrics.length > 0
-                ? 'border-[#38BDF8]/40 bg-[#0D1524] text-[#7DD3FC]'
-                : 'border-[#1C2B45] bg-[#0D1524] text-slate-300 hover:border-[#38BDF8]/40'
+                ? 'border-[var(--accent-primary)]/45 text-[var(--accent-secondary)]'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/40'
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
@@ -1126,24 +1130,28 @@ export const SongPracticePage: React.FC = () => {
             if (scorecard) setScorecard(null);
             else handleFinalizeSongScore();
           }}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-3 text-xs font-semibold text-slate-200 transition hover:border-[#34D399]/50 hover:text-[#34D399] disabled:opacity-40"
+          className="glass-pill inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--brick-hit)]/50 hover:text-[var(--brick-hit)] disabled:opacity-40"
         >
-          <Award className="h-3.5 w-3.5 text-[#34D399]" />
+          <Award className="h-3.5 w-3.5 text-[var(--brick-hit)]" />
           {scorecard ? 'Hide Scorecard' : 'Scorecard'}
         </button>
       </div>
 
       {/* Optional Lightweight .lrc / Paste Lyrics Panel (stored per song in localStorage) */}
       {lyricsOpen && (
-        <div className="studio-card rounded-2xl p-3.5">
+        <div className="glass-card rounded-2xl p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-semibold text-slate-200">Synced Lyrics (.lrc)</p>
-              <p className="text-[11px] text-slate-400">
-                Paste timestamped lines like <span className="font-mono text-[#7DD3FC]">[00:12.50] Hello world</span> or import a <span className="font-mono">.lrc</span> file.
+              <p className="text-xs font-semibold text-[var(--text-primary)]">Synced Lyrics (.lrc)</p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Paste timestamped lines like{' '}
+                <span className="font-mono text-[var(--accent-secondary)]">
+                  [00:12.50] Hello world
+                </span>{' '}
+                or import a <span className="font-mono">.lrc</span> file.
               </p>
             </div>
-            <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 text-[11px] font-semibold text-[#7DD3FC] hover:bg-[#38BDF8]/20">
+            <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-secondary)] hover:border-[var(--accent-primary)]/65">
               Upload .lrc
               <input type="file" accept=".lrc,.txt" onChange={handleLrcFileUpload} className="hidden" />
             </label>
@@ -1157,10 +1165,10 @@ export const SongPracticePage: React.FC = () => {
               saveSongLyricsRaw(vocalFileName, next);
             }}
             placeholder="[00:04.00] First lyric line&#10;[00:08.50] Second lyric line"
-            className="mt-2.5 w-full rounded-xl border border-[#1C2B45] bg-[#05080F] p-2.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-[#38BDF8]"
+            className="mt-2.5 w-full rounded-xl border border-[var(--border-subtle)] bg-black/45 p-2.5 font-mono text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)]"
           />
           <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-400">
+            <span className="text-[var(--text-secondary)]">
               {parsedLyrics.length > 0
                 ? `Parsed ${parsedLyrics.length} synced line(s) · saved locally`
                 : 'No timestamped lines yet — runway shows target notes instead.'}
@@ -1172,7 +1180,7 @@ export const SongPracticePage: React.FC = () => {
                   setLyricsRaw('');
                   saveSongLyricsRaw(vocalFileName, '');
                 }}
-                className="font-semibold text-[#F87171] hover:underline"
+                className="font-semibold text-[var(--brick-miss)] hover:underline"
               >
                 Clear
               </button>
@@ -1205,25 +1213,27 @@ export const SongPracticePage: React.FC = () => {
         onExit={() => setFullscreenOpen(false)}
         controls={
           <>
-            <span className="rounded-lg bg-[#0D1524] px-2 py-1 font-mono text-[11px] font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+            <span className="tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--brick-hit)]">
               {matchAccuracy !== null ? `${matchAccuracy}% On Pitch` : '—'}
             </span>
             <button
               type="button"
               onClick={() => void togglePlay()}
-              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#38BDF8] px-2.5 text-[11px] font-semibold text-[#05080F]"
+              className="btn-studio-primary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
             >
               {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
               {isPlaying ? 'Pause' : 'Play'}
             </button>
-            <div className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]">
+            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
               {SPEED_OPTIONS.map((opt) => (
                 <button
                   key={opt}
                   type="button"
                   onClick={() => setSpeed(opt)}
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    speed === opt ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400'
+                  className={`tabular-nums rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                    speed === opt
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {opt.toFixed(opt === 0.75 ? 2 : 1)}x
@@ -1266,16 +1276,16 @@ export const SongPracticePage: React.FC = () => {
       </CinemaFullscreen>
 
       {/* Playback, Speed & A-B Loop Deck */}
-      <div className="studio-card rounded-2xl p-4">
+      <div className="glass-card rounded-2xl p-4">
         {/* Seek Bar with A-B highlight */}
         <div className="flex items-center gap-3">
-          <span className="w-10 font-mono text-xs text-slate-400">
+          <span className="tabular-nums w-10 font-mono text-xs text-[var(--text-secondary)]">
             {formatTime(currentTimeSec)}
           </span>
           <div className="relative flex flex-1 items-center">
             {loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
               <div
-                className="pointer-events-none absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-[#38BDF8]/30 ring-1 ring-[#7DD3FC]/60"
+                className="pointer-events-none absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-[var(--accent-primary-soft)] ring-1 ring-[var(--accent-secondary)]/60"
                 style={{
                   left: `${loopStartPct}%`,
                   width: `${loopEndPct - loopStartPct}%`,
@@ -1294,7 +1304,7 @@ export const SongPracticePage: React.FC = () => {
               className="studio-slider relative z-10 w-full"
             />
           </div>
-          <span className="w-10 text-right font-mono text-xs text-slate-400">
+          <span className="tabular-nums w-10 text-right font-mono text-xs text-[var(--text-secondary)]">
             {formatTime(durationSec)}
           </span>
         </div>
@@ -1306,7 +1316,7 @@ export const SongPracticePage: React.FC = () => {
               type="button"
               onClick={() => void togglePlay()}
               disabled={!vocalUrl}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#38BDF8] px-4 text-sm font-semibold text-[#05080F] shadow-lg shadow-[#38BDF8]/25 transition hover:bg-[#7DD3FC] disabled:cursor-not-allowed disabled:opacity-45"
+              className="btn-studio-primary inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isPlaying ? (
                 <>
@@ -1325,7 +1335,7 @@ export const SongPracticePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void startMic()}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#34D399]/35 bg-[#34D399]/10 px-3 text-xs font-semibold text-[#34D399] transition hover:bg-[#34D399]/20"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--brick-hit)]/35 bg-[var(--brick-hit)]/10 px-3 text-xs font-semibold text-[var(--brick-hit)] transition hover:bg-[var(--brick-hit)]/20"
               >
                 <Mic className="h-3.5 w-3.5" />
                 Mic
@@ -1334,16 +1344,16 @@ export const SongPracticePage: React.FC = () => {
           </div>
 
           {/* Pitch-Preserving Speed Selector */}
-          <div className="flex items-center gap-1 rounded-xl bg-[#05080F] p-1 ring-1 ring-[#1C2B45]">
+          <div className="glass-pill flex items-center gap-1 rounded-xl p-1">
             {SPEED_OPTIONS.map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => setSpeed(opt)}
-                className={`rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
+                className={`tabular-nums rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
                   speed === opt
-                    ? 'bg-[#38BDF8] text-[#05080F]'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {opt.toFixed(opt === 0.75 ? 2 : 1)}x
@@ -1357,10 +1367,10 @@ export const SongPracticePage: React.FC = () => {
               type="button"
               disabled={!vocalUrl}
               onClick={handleSetA}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`tabular-nums inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
                 loopA !== null
-                  ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-                  : 'bg-[#05080F] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40'
+                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                  : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Repeat className="h-3 w-3" />
@@ -1370,10 +1380,10 @@ export const SongPracticePage: React.FC = () => {
               type="button"
               disabled={!vocalUrl}
               onClick={handleSetB}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`tabular-nums inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
                 loopB !== null
-                  ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-                  : 'bg-[#05080F] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40'
+                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                  : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {loopB !== null ? `B ${formatTime(loopB)}` : 'Set B'}
@@ -1384,7 +1394,7 @@ export const SongPracticePage: React.FC = () => {
                 onClick={clearLoop}
                 title="Clear A-B loop"
                 aria-label="Clear loop"
-                className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg bg-[#05080F] text-slate-400 ring-1 ring-[#1C2B45] hover:text-[#F87171]"
+                className="glass-pill inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--brick-miss)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1393,7 +1403,7 @@ export const SongPracticePage: React.FC = () => {
         </div>
 
         {/* Live Stem Mixer + 300-3400Hz Vocal Filter */}
-        <div className="mt-4 grid gap-3 border-t border-[#1C2B45] pt-3.5 sm:grid-cols-2">
+        <div className="mt-4 grid gap-3 border-t border-[var(--border-subtle)] pt-3.5 sm:grid-cols-2">
           {/* Original Vocals stem */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
@@ -1401,13 +1411,13 @@ export const SongPracticePage: React.FC = () => {
                 type="button"
                 onClick={() => setVocalOn((v) => !v)}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold transition ${
-                  vocalOn ? 'text-[#7DD3FC]' : 'text-slate-500'
+                  vocalOn ? 'text-[var(--accent-secondary)]' : 'text-[var(--text-muted)]'
                 }`}
               >
                 {vocalOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                 Original Vocals: {vocalOn ? 'ON' : 'OFF'}
               </button>
-              <span className="font-mono text-xs text-slate-400">
+              <span className="tabular-nums font-mono text-xs text-[var(--text-secondary)]">
                 {vocalOn ? `${Math.round(vocalVol * 100)}%` : '0%'}
               </span>
             </div>
@@ -1432,7 +1442,7 @@ export const SongPracticePage: React.FC = () => {
                 onClick={() => setBgOn((v) => !v)}
                 disabled={!bgUrl}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold transition disabled:opacity-45 ${
-                  bgOn && bgUrl ? 'text-[#7DD3FC]' : 'text-slate-500'
+                  bgOn && bgUrl ? 'text-[var(--accent-secondary)]' : 'text-[var(--text-muted)]'
                 }`}
               >
                 {bgOn && bgUrl ? (
@@ -1442,7 +1452,7 @@ export const SongPracticePage: React.FC = () => {
                 )}
                 Background Music: {bgUrl ? (bgOn ? 'ON' : 'OFF') : 'None'}
               </button>
-              <span className="font-mono text-xs text-slate-400">
+              <span className="tabular-nums font-mono text-xs text-[var(--text-secondary)]">
                 {bgUrl && bgOn ? `${Math.round(bgVol * 100)}%` : '0%'}
               </span>
             </div>
@@ -1458,7 +1468,7 @@ export const SongPracticePage: React.FC = () => {
               className="studio-slider w-full"
             />
             {!bgUrl && (
-              <p className="text-[11px] leading-snug text-slate-500">
+              <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                 Upload a separate Instrumental track (e.g., from vocalremover.org) to mute/control
                 background music.
               </p>
@@ -1467,12 +1477,12 @@ export const SongPracticePage: React.FC = () => {
         </div>
 
         {/* Vocal Filter toggle (300Hz-3400Hz bandpass for single mixed MP3s) */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2B45] pt-3">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Filter className="h-3.5 w-3.5 text-[#7DD3FC]" />
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Filter className="h-3.5 w-3.5 text-[var(--accent-secondary)]" />
             <span>
-              <strong className="text-slate-200">Vocal Filter (300–3400 Hz)</strong> — trims bass
-              &amp; drums for mixed MP3s
+              <strong className="text-[var(--text-primary)]">Vocal Filter (300–3400 Hz)</strong> — trims
+              bass &amp; drums for mixed MP3s
             </span>
           </div>
           <button
@@ -1480,8 +1490,8 @@ export const SongPracticePage: React.FC = () => {
             onClick={toggleVocalFilter}
             className={`inline-flex min-h-[34px] items-center rounded-lg px-3 text-xs font-semibold transition ${
               vocalFilterOn
-                ? 'bg-[#38BDF8] text-[#05080F]'
-                : 'bg-[#05080F] text-slate-400 ring-1 ring-[#1C2B45] hover:text-slate-200'
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {vocalFilterOn ? 'Filter ON' : 'Filter OFF'}

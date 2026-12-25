@@ -318,24 +318,24 @@ export function getPitchZone(absCents: number): PitchZone {
   if (absCents <= 15) {
     return {
       label: 'On Pitch',
-      color: '#34D399', // mint
+      color: '#34D399',
       glow: 'rgba(52, 211, 153, 0.52)',
-      textClass: 'text-[#34D399]',
+      textClass: 'text-[var(--brick-hit)]',
     };
   }
   if (absCents <= 35) {
     return {
       label: 'Close',
-      color: '#FBBF24', // amber
+      color: '#FBBF24',
       glow: 'rgba(251, 191, 36, 0.45)',
-      textClass: 'text-[#FBBF24]',
+      textClass: 'text-[var(--pitch-close)]',
     };
   }
   return {
     label: 'Off',
-    color: '#F87171', // coral
-    glow: 'rgba(248, 113, 113, 0.45)',
-    textClass: 'text-[#F87171]',
+    color: '#F43F5E',
+    glow: 'rgba(244, 63, 94, 0.45)',
+    textClass: 'text-[var(--brick-miss)]',
   };
 }
 

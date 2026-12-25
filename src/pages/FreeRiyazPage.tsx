@@ -19,12 +19,12 @@ export const FreeRiyazPage: React.FC = () => {
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="font-display text-xl font-bold tracking-tight text-slate-100 sm:text-2xl">
+          <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
             {classical ? 'Free Riyaz' : 'Practice'}
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[var(--text-secondary)]">
             Open pitch canvas tuned to{' '}
-            <span className="font-mono font-semibold text-[#7DD3FC]">
+            <span className="tabular-nums font-mono font-semibold text-[var(--accent-secondary)]">
               {midiToNoteName(settings.rootSaMidi)}
             </span>{' '}
             ·{' '}
@@ -44,8 +44,8 @@ export const FreeRiyazPage: React.FC = () => {
           onClick={() => setBlindMode((v) => !v)}
           className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
             blindMode
-              ? 'bg-[#38BDF8] text-[#05080F]'
-              : 'bg-[#0D1524] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40 hover:text-white'
+              ? 'btn-studio-primary'
+              : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           {blindMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}

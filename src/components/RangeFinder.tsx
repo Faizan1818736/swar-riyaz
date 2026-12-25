@@ -133,17 +133,20 @@ export const RangeFinder: React.FC = () => {
       : 0;
 
   return (
-    <div className="studio-card rounded-2xl p-4 sm:p-5">
+    <div className="glass-modal rounded-2xl p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-100">
-            <Sparkles className="h-4 w-4 text-[#7DD3FC]" />
+          <h2 className="flex items-center gap-2 font-display text-base font-bold text-[var(--text-primary)]">
+            <Sparkles className="h-4 w-4 text-[var(--accent-primary)]" />
             Quick Range Finder (10s)
           </h2>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
             Sing your lowest comfortable note for 5s, then your highest comfortable note for 5s to
             get a personalized{' '}
-            <span className="font-semibold text-[#7DD3FC]">{classical ? 'root Sa' : 'key'}</span>.
+            <span className="font-semibold text-[var(--accent-secondary)]">
+              {classical ? 'root Sa' : 'key'}
+            </span>
+            .
           </p>
         </div>
       </div>
@@ -152,34 +155,37 @@ export const RangeFinder: React.FC = () => {
       {phase !== 'idle' && (
         <div className="mt-4">
           <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span className="font-medium text-[#7DD3FC]">
+            <span className="font-medium text-[var(--accent-secondary)]">
               {phase === 'low'
                 ? 'Step 1/2: Sing your LOWEST comfortable note (“Aaa…”)'
                 : phase === 'high'
                 ? 'Step 2/2: Sing your HIGHEST comfortable note (“Aaa…”)'
                 : 'Analysis complete'}
             </span>
-            <span className="font-mono text-slate-400">
+            <span className="tabular-nums font-mono text-[var(--text-secondary)]">
               {phase === 'done'
                 ? '10s'
                 : `${Math.ceil((PHASE_DURATION_MS - elapsedMs) / 1000)}s`}
             </span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-[#05080F] ring-1 ring-[#1C2B45]">
+          <div className="h-2 overflow-hidden rounded-full bg-black/45 ring-1 ring-[var(--border-subtle)]">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#34D399] transition-[width] duration-75"
-              style={{ width: `${totalProgress}%` }}
+              className="h-full rounded-full transition-[width] duration-75"
+              style={{
+                width: `${totalProgress}%`,
+                background: 'linear-gradient(90deg, var(--accent-primary), var(--brick-hit))',
+              }}
             />
           </div>
           {(phase === 'low' || phase === 'high') && (
-            <p className="mt-2 font-mono text-xs text-slate-300">
+            <p className="tabular-nums mt-2 font-mono text-xs text-[var(--text-primary)]">
               Live pitch:{' '}
               {liveHz !== null ? (
-                <span className="text-[#34D399]">
+                <span className="text-[var(--brick-hit)]">
                   {midiToNoteName(Math.round(frequencyToMidi(liveHz)))} ({liveHz.toFixed(1)} Hz)
                 </span>
               ) : (
-                <span className="text-slate-500">Listening… sing steadily</span>
+                <span className="text-[var(--text-muted)]">Listening… sing steadily</span>
               )}
             </p>
           )}
@@ -188,48 +194,54 @@ export const RangeFinder: React.FC = () => {
 
       {/* Results Card */}
       {phase === 'done' && (
-        <div className="mt-4 rounded-xl border border-[#1C2B45] bg-[#05080F]/85 p-3.5">
+        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-black/35 p-3.5">
           {result ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid grid-cols-3 gap-3 text-center sm:text-left">
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">Lowest</p>
-                  <p className="font-mono text-sm font-semibold text-slate-100">
+                  <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+                    Lowest
+                  </p>
+                  <p className="font-mono text-sm font-semibold text-[var(--text-primary)]">
                     {midiToNoteName(Math.round(frequencyToMidi(result.lowFreq)))}
                   </p>
-                  <p className="font-mono text-[10px] text-slate-500">
+                  <p className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
                     {result.lowFreq.toFixed(0)} Hz
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">Highest</p>
-                  <p className="font-mono text-sm font-semibold text-slate-100">
+                  <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+                    Highest
+                  </p>
+                  <p className="font-mono text-sm font-semibold text-[var(--text-primary)]">
                     {midiToNoteName(Math.round(frequencyToMidi(result.highFreq)))}
                   </p>
-                  <p className="font-mono text-[10px] text-slate-500">
+                  <p className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
                     {result.highFreq.toFixed(0)} Hz
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                  <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
                     {classical ? 'Suggested Sa' : 'Suggested Key'}
                   </p>
-                  <p className="font-mono text-base font-bold text-[#7DD3FC]">
+                  <p className="font-mono text-base font-bold text-[var(--accent-secondary)]">
                     {midiToNoteName(result.recommendedMidi)}
                   </p>
-                  <p className="text-[10px] text-slate-400">{result.rangeSemitones} st span</p>
+                  <p className="tabular-nums text-[10px] text-[var(--text-muted)]">
+                    {result.rangeSemitones} st span
+                  </p>
                 </div>
               </div>
 
               <div className="flex flex-col gap-1.5 sm:items-end">
-                <p className="text-[11px] text-slate-400">{result.voiceHint}</p>
+                <p className="text-[11px] text-[var(--text-secondary)]">{result.voiceHint}</p>
                 <button
                   type="button"
                   onClick={() => void applyRecommendedSa()}
                   className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition ${
                     applied
-                      ? 'bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/40'
-                      : 'bg-[#38BDF8] text-[#05080F] hover:bg-[#7DD3FC]'
+                      ? 'bg-[var(--brick-hit-soft)] text-[var(--brick-hit)] ring-1 ring-[var(--brick-hit)]/40'
+                      : 'btn-studio-primary'
                   }`}
                 >
                   {applied ? (
@@ -244,7 +256,7 @@ export const RangeFinder: React.FC = () => {
               </div>
             </div>
           ) : (
-            <p className="text-xs text-[#F87171]">
+            <p className="text-xs text-[var(--brick-miss)]">
               Not enough clear vocal audio was captured. Try raising Mic Sensitivity slightly and
               singing steadily in a quiet room.
             </p>
@@ -258,7 +270,7 @@ export const RangeFinder: React.FC = () => {
           type="button"
           onClick={() => void beginTest()}
           disabled={phase === 'low' || phase === 'high'}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-4 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/25 disabled:cursor-not-allowed disabled:opacity-50"
+          className="btn-studio-secondary inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-semibold text-[var(--accent-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {phase === 'done' ? (
             <>
@@ -267,7 +279,7 @@ export const RangeFinder: React.FC = () => {
             </>
           ) : phase === 'low' || phase === 'high' ? (
             <>
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-primary)]" />
               Recording…
             </>
           ) : (

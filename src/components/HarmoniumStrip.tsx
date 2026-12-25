@@ -265,7 +265,7 @@ export const HarmoniumStrip: React.FC = () => {
   const activeSet = useMemo(() => new Set(activeMidis), [activeMidis]);
 
   return (
-    <div className="studio-card overflow-hidden rounded-2xl">
+    <div className="glass-card overflow-hidden rounded-2xl">
       {/* Compact Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <button
@@ -274,19 +274,19 @@ export const HarmoniumStrip: React.FC = () => {
           className="flex items-center gap-2 text-left"
           aria-expanded={expanded}
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
             <Piano className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-200">
+            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
               Harmonium Strip
               {expanded ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
+                <ChevronUp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               )}
             </h2>
-            <p className="font-mono text-[11px] text-slate-400">
+            <p className="tabular-nums font-mono text-[11px] text-[var(--text-secondary)]">
               {classical ? 'Sa' : 'Key'} = {midiToNoteName(settings.rootSaMidi)} · 3 octaves offline
             </p>
           </div>
@@ -295,7 +295,7 @@ export const HarmoniumStrip: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Tone Selector: Warm | Deep | Bright */}
           <div
-            className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]"
+            className="glass-pill inline-flex rounded-xl p-0.5"
             role="group"
             aria-label="Harmonium tone"
           >
@@ -307,8 +307,8 @@ export const HarmoniumStrip: React.FC = () => {
                 onClick={() => handleToneChange(opt.id)}
                 className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                   tone === opt.id
-                    ? 'bg-[#38BDF8] text-[#05080F]'
-                    : 'text-slate-400 hover:text-slate-100'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {opt.label}
@@ -322,8 +322,8 @@ export const HarmoniumStrip: React.FC = () => {
             onClick={handleToggleHold}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition active:scale-[0.97] ${
               holdMode
-                ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-                : 'bg-[#0D1524] text-slate-400 ring-1 ring-[#1C2B45] hover:text-slate-100'
+                ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
             title="Sustain a tapped note hands-free"
           >
@@ -337,8 +337,8 @@ export const HarmoniumStrip: React.FC = () => {
             onClick={handlePlaySargam}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition active:scale-[0.97] ${
               playingSargam
-                ? 'bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/40'
-                : 'bg-[#38BDF8] text-[#05080F] hover:bg-[#7DD3FC]'
+                ? 'bg-[var(--brick-hit-soft)] text-[var(--brick-hit)] ring-1 ring-[var(--brick-hit)]/40'
+                : 'btn-studio-primary'
             }`}
           >
             <Play className="h-3 w-3 fill-current" />
@@ -349,7 +349,7 @@ export const HarmoniumStrip: React.FC = () => {
             type="button"
             id="btn-harmonium-stop"
             onClick={stopEverything}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-2.5 text-xs font-semibold text-slate-300 transition hover:border-[#38BDF8]/40 hover:text-[#F87171] active:scale-[0.97]"
+            className="glass-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:text-[var(--brick-miss)] active:scale-[0.97]"
             title="Stop all harmonium notes"
           >
             <Square className="h-3 w-3 fill-current" />
@@ -360,7 +360,7 @@ export const HarmoniumStrip: React.FC = () => {
 
       {/* Scrollable 3-Octave Piano Strip */}
       {expanded && (
-        <div className="border-t border-[#1C2B45] bg-[#05080F] px-3 pb-3 pt-2.5">
+        <div className="border-t border-[var(--border-subtle)] bg-black/45 px-3 pb-3 pt-2.5">
           <div
             ref={scrollRef}
             className="relative overflow-x-auto pb-1.5 touch-pan-x select-none"
@@ -376,13 +376,19 @@ export const HarmoniumStrip: React.FC = () => {
                 const isMadhyaSa = key.midi === settings.rootSaMidi;
                 const isPa = key.semitone === 7;
 
-                let bgClass = 'bg-slate-100 text-slate-800 hover:bg-white';
+                const styleObj: React.CSSProperties = {
+                  left: `${key.leftPx}px`,
+                  width: `${WHITE_KEY_WIDTH - 2}px`,
+                };
                 if (isActive) {
-                  bgClass = 'bg-[#34D399] text-[#05080F] shadow-[inset_0_0_0_2px_#059669]';
+                  styleObj.backgroundColor = 'var(--brick-hit)';
+                  styleObj.color = '#09090B';
                 } else if (isSa) {
-                  bgClass = 'bg-[#BAE6FD] text-[#05080F] hover:bg-[#E0F2FE]';
+                  styleObj.backgroundColor = 'var(--accent-secondary)';
+                  styleObj.color = '#09090B';
                 } else if (isPa) {
-                  bgClass = 'bg-[#E0F2FE] text-slate-900 hover:bg-white';
+                  styleObj.backgroundColor = '#ECECEE';
+                  styleObj.color = '#09090B';
                 }
 
                 return (
@@ -395,30 +401,19 @@ export const HarmoniumStrip: React.FC = () => {
                     onPointerUp={(e) => releasePointer(e.pointerId)}
                     onPointerCancel={(e) => releasePointer(e.pointerId)}
                     onPointerLeave={(e) => releasePointer(e.pointerId)}
-                    style={{
-                      left: `${key.leftPx}px`,
-                      width: `${WHITE_KEY_WIDTH - 2}px`,
-                    }}
-                    className={`absolute top-0 flex h-[130px] flex-col items-center justify-end gap-1 rounded-b-lg border border-[#05080F]/70 pb-2 transition-colors ${bgClass}`}
+                    style={styleObj}
+                    className={`absolute top-0 flex h-[130px] flex-col items-center justify-end gap-1 rounded-b-lg border border-black/70 pb-2 transition-colors ${
+                      isActive || isSa || isPa
+                        ? ''
+                        : 'bg-zinc-100 text-zinc-900 hover:bg-white'
+                    }`}
                   >
                     <SwaraGlyph
                       short={key.short}
                       octave={key.octave}
-                      className={`font-display text-xs font-bold ${
-                        isActive
-                          ? 'text-[#05080F]'
-                          : isSa
-                          ? 'text-sky-900'
-                          : isPa
-                          ? 'text-sky-700'
-                          : 'text-slate-800'
-                      }`}
+                      className="font-display text-xs font-bold"
                     />
-                    <span
-                      className={`font-mono text-[9px] font-semibold leading-none ${
-                        isActive ? 'text-[#05080F]' : 'text-slate-500'
-                      }`}
-                    >
+                    <span className="font-mono text-[9px] font-semibold leading-none opacity-75">
                       {key.westernNote}
                     </span>
                   </button>
@@ -432,16 +427,19 @@ export const HarmoniumStrip: React.FC = () => {
                 const isMadhyaSa = key.midi === settings.rootSaMidi;
                 const isPa = key.semitone === 7;
 
-                let bgClass =
-                  'bg-gradient-to-b from-[#162238] to-[#05080F] text-slate-200 border-[#05080F] hover:from-[#1E2F4D] hover:to-[#0A101D]';
+                const styleObj: React.CSSProperties = {
+                  left: `${key.leftPx}px`,
+                  width: `${BLACK_KEY_WIDTH}px`,
+                };
                 if (isActive) {
-                  bgClass = 'bg-[#34D399] text-[#05080F] border-emerald-700';
+                  styleObj.background = 'var(--brick-hit)';
+                  styleObj.color = '#09090B';
                 } else if (isSa) {
-                  bgClass =
-                    'bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-[#05080F] border-[#0369A1] hover:from-[#7DD3FC]';
+                  styleObj.background = 'var(--accent-primary)';
+                  styleObj.color = 'var(--accent-text)';
                 } else if (isPa) {
-                  bgClass =
-                    'bg-gradient-to-b from-[#1C2B45] to-[#0C4A6E] text-[#BAE6FD] border-[#05080F]';
+                  styleObj.background = 'linear-gradient(180deg, #2C2C36 0%, #17171D 100%)';
+                  styleObj.color = 'var(--accent-secondary)';
                 }
 
                 return (
@@ -454,26 +452,19 @@ export const HarmoniumStrip: React.FC = () => {
                     onPointerUp={(e) => releasePointer(e.pointerId)}
                     onPointerCancel={(e) => releasePointer(e.pointerId)}
                     onPointerLeave={(e) => releasePointer(e.pointerId)}
-                    style={{
-                      left: `${key.leftPx}px`,
-                      width: `${BLACK_KEY_WIDTH}px`,
-                    }}
-                    className={`absolute top-0 z-10 flex h-[80px] flex-col items-center justify-end gap-0.5 rounded-b-md border pb-1.5 shadow-lg transition-colors ${bgClass}`}
+                    style={styleObj}
+                    className={`absolute top-0 z-10 flex h-[80px] flex-col items-center justify-end gap-0.5 rounded-b-md border border-black pb-1.5 shadow-lg transition-colors ${
+                      isActive || isSa || isPa
+                        ? ''
+                        : 'bg-gradient-to-b from-zinc-800 to-zinc-950 text-zinc-200 hover:from-zinc-700'
+                    }`}
                   >
                     <SwaraGlyph
                       short={key.short}
                       octave={key.octave}
                       className="font-display text-[10px] font-bold"
                     />
-                    <span
-                      className={`font-mono text-[7.5px] font-medium leading-none ${
-                        isActive
-                          ? 'text-[#05080F]'
-                          : isSa
-                          ? 'text-[#05080F]/80'
-                          : 'text-slate-400'
-                      }`}
-                    >
+                    <span className="font-mono text-[7.5px] font-medium leading-none opacity-75">
                       {key.westernNote}
                     </span>
                   </button>
@@ -482,13 +473,13 @@ export const HarmoniumStrip: React.FC = () => {
             </div>
           </div>
 
-          <p className="mt-1 text-[10px] text-slate-500">
+          <p className="mt-1 text-[10px] text-[var(--text-muted)]">
             Scroll sideways for all 3 octaves ·{' '}
-            <span className="text-[#7DD3FC]">
-              {classical ? 'Blue = Sa' : 'Blue = Root'}
-            </span>
-            , subtle tint = {classical ? 'Pa' : '5th'} · Toggle{' '}
-            <span className="text-slate-300">Hold</span> to sustain a drone note hands-free.
+            <span className="text-[var(--accent-secondary)]">
+              {classical ? 'Highlighted = Sa' : 'Highlighted = Root'}
+            </span>{' '}
+            · Toggle <span className="text-[var(--text-primary)]">Hold</span> to sustain a drone
+            note hands-free.
           </p>
         </div>
       )}

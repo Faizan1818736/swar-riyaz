@@ -4,6 +4,11 @@ import {
   type BrickAccuracyBuffer,
   type TargetBrick,
 } from '../services/vocalScoring';
+import {
+  readThemeCanvasPalette,
+  subscribeTheme,
+  type ThemeCanvasPalette,
+} from '../services/theme';
 
 interface MelodyMinimapProps {
   bricks: TargetBrick[];
@@ -26,10 +31,8 @@ function formatMs(ms: number): string {
 }
 
 /**
- * Slim bottom Progress Bar + Full-Track Melody Minimap (~54px total).
- * Draws all target bricks scaled horizontally from 0..duration in a DPR-capped 60 FPS canvas
- * with upcoming bricks (#38BDF8), passed hit/missed (#34D399 / #E05252), and a translucent
- * visible runway window box. Touch/drag anywhere to seek smoothly.
+ * Slim bottom Progress Bar + Full-Track Melody Minimap (~52px total).
+ * Caches active CSS variable colors in a ref updated only on theme change.
  */
 export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
   bricks,
@@ -47,6 +50,17 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const curTimeTextRef = useRef<HTMLSpanElement | null>(null);
   const draggingRef = useRef(false);
+  const paletteRef = useRef<ThemeCanvasPalette>(readThemeCanvasPalette());
+
+  useEffect(() => {
+    paletteRef.current = readThemeCanvasPalette();
+    return subscribeTheme(() => {
+      // Allow DOM CSS custom properties to settle on next microtask/frame
+      requestAnimationFrame(() => {
+        paletteRef.current = readThemeCanvasPalette();
+      });
+    });
+  }, []);
 
   const propsRef = useRef({
     bricks,
@@ -85,6 +99,7 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
 
     const draw = (now: number) => {
       const p = propsRef.current;
+      const pal = paletteRef.current;
       const dur = Math.max(1000, p.durationMs);
       const t = Math.max(0, Math.min(dur, currentTimeMsRef.current));
       const pct = (t / dur) * 100;
@@ -97,10 +112,9 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
         curTimeTextRef.current.textContent = formatMs(t);
       }
 
-      ctx.fillStyle = '#05080F';
+      ctx.fillStyle = pal.bgBase;
       ctx.fillRect(0, 0, width, height);
 
-      // Compute MIDI span for vertical scaling inside minimap
       let minM = 48;
       let maxM = 72;
       if (p.bricks.length > 0) {
@@ -123,7 +137,6 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
       const accBuf = accuracyBufferRef?.current;
       const brickH = Math.max(2.5, Math.min(4.5, height * 0.14));
 
-      // Draw all target bricks across the full track
       for (let i = 0; i < p.bricks.length; i++) {
         const b = p.bricks[i];
         const x1 = (b.startMs / dur) * width;
@@ -132,7 +145,6 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
         const y = height - 3 - normY * (height - 6) - brickH / 2;
 
         if (b.endMs <= t) {
-          // Passed brick: check sampled accuracy
           let hits = 0;
           let total = 0;
           if (accBuf) {
@@ -145,23 +157,22 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
             }
           }
           const isHit = total > 0 && hits / total >= 0.45;
-          ctx.fillStyle = isHit ? '#34D399' : '#E05252';
+          ctx.fillStyle = isHit ? pal.brickHit : pal.brickMiss;
           ctx.fillRect(x1, y, x2 - x1, brickH);
         } else if (b.startMs < t && b.endMs > t) {
-          // Split right at playhead
           const xNow = (t / dur) * width;
-          ctx.fillStyle = '#38BDF8';
+          ctx.fillStyle = pal.brickUpcoming;
           ctx.fillRect(xNow, y, Math.max(1, x2 - xNow), brickH);
           const sNow = accBuf ? accBuf.getSlice(Math.max(b.startMs, t - SLICE_MS)) : 0;
-          ctx.fillStyle = sNow === 1 ? '#34D399' : '#E05252';
+          ctx.fillStyle = sNow === 1 ? pal.brickHit : pal.brickMiss;
           ctx.fillRect(x1, y, Math.max(1, xNow - x1), brickH);
         } else {
-          ctx.fillStyle = '#38BDF8';
+          ctx.fillStyle = pal.brickUpcoming;
           ctx.fillRect(x1, y, x2 - x1, brickH);
         }
       }
 
-      // Faint translucent box marking the currently visible runway window
+      // Faint translucent window box
       const winStartMs = t - p.visibleWindowMs * p.playheadRatio;
       const winEndMs = winStartMs + p.visibleWindowMs;
       const wx1 = Math.max(0, (winStartMs / dur) * width);
@@ -169,11 +180,10 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
 
       ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
       ctx.fillRect(wx1, 0, Math.max(4, wx2 - wx1), height);
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.lineWidth = 1;
       ctx.strokeRect(wx1 + 0.5, 0.5, Math.max(3, wx2 - wx1 - 1), height - 1);
 
-      // Tiny white playhead tick
       const px = (t / dur) * width;
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(px - 1, 0, 2, height);
@@ -192,14 +202,10 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
     const el = wrapperRef.current;
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
-    let ratio: number;
-    if (rotated) {
-      ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
-    } else {
-      ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-    }
-    const clamped = Math.max(0, Math.min(1, ratio));
-    return clamped * Math.max(1000, durationMs);
+    const ratio = rotated
+      ? (e.clientY - rect.top) / Math.max(1, rect.height)
+      : (e.clientX - rect.left) / Math.max(1, rect.width);
+    return Math.max(0, Math.min(1, ratio)) * Math.max(1000, durationMs);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -230,30 +236,29 @@ export const MelodyMinimap: React.FC<MelodyMinimapProps> = ({
       aria-label="Melody minimap seek bar"
       aria-valuemin={0}
       aria-valuemax={Math.round(durationMs / 1000)}
-      className={`flex h-[52px] w-full cursor-pointer select-none flex-col justify-between bg-[#05080F] touch-none ${className}`}
+      className={`flex h-[52px] w-full cursor-pointer select-none flex-col justify-between bg-[var(--bg-base)] touch-none ${className}`}
     >
-      {/* Top 3px Progress Bar + timestamps */}
+      {/* Top 3px Progress Bar + tabular-nums timestamps */}
       <div className="flex items-center gap-2 px-2.5 pt-1">
         <span
           ref={curTimeTextRef}
-          className="w-8 shrink-0 font-mono text-[10px] leading-none text-slate-300"
+          className="tabular-nums w-8 shrink-0 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
         >
           0:00
         </span>
-        <div className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-[#1E293B]">
+        <div className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.12]">
           <div
             ref={progressFillRef}
-            className="h-full rounded-full bg-[#38BDF8]"
+            className="h-full rounded-full bg-[var(--accent-primary)]"
             style={{ width: '0%' }}
           />
         </div>
-        <span className="w-8 shrink-0 text-right font-mono text-[10px] leading-none text-slate-500">
+        <span className="tabular-nums w-8 shrink-0 text-right font-mono text-[10px] leading-none text-[var(--text-muted)]">
           {formatMs(durationMs)}
         </span>
       </div>
 
-      {/* Mini full-track melody canvas */}
-      <div className="relative mt-1 h-[32px] w-full overflow-hidden border-t border-[#1C2B45]/80">
+      <div className="relative mt-1 h-[32px] w-full overflow-hidden border-t border-[var(--border-subtle)]">
         <canvas ref={canvasRef} className="block h-full w-full" />
       </div>
     </div>

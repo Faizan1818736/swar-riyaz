@@ -386,33 +386,37 @@ export const EarTrainer: React.FC = () => {
     <div className="flex flex-col gap-3.5">
       {/* Top Stats Strip */}
       <div className="grid grid-cols-3 gap-2.5">
-        <div className="studio-card flex items-center gap-2.5 rounded-2xl px-3.5 py-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
+        <div className="glass-card flex items-center gap-2.5 rounded-2xl px-3.5 py-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
             <Flame className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wider text-slate-400">Streak</p>
-            <p className="font-display text-lg font-bold leading-tight text-slate-100">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+              Streak
+            </p>
+            <p className="tabular-nums font-display text-lg font-bold leading-tight text-[var(--text-primary)]">
               {earStats.currentStreak}
             </p>
           </div>
         </div>
 
-        <div className="studio-card flex items-center gap-2.5 rounded-2xl px-3.5 py-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#34D399]/15 text-[#34D399]">
+        <div className="glass-card flex items-center gap-2.5 rounded-2xl px-3.5 py-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brick-hit-soft)] text-[var(--brick-hit)]">
             <Trophy className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wider text-slate-400">Best</p>
-            <p className="font-display text-lg font-bold leading-tight text-slate-100">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+              Best
+            </p>
+            <p className="tabular-nums font-display text-lg font-bold leading-tight text-[var(--text-primary)]">
               {earStats.bestStreak}
             </p>
           </div>
         </div>
 
-        <div className="studio-card flex flex-col justify-center rounded-2xl px-3.5 py-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-slate-400">Key</p>
-          <p className="truncate font-mono text-sm font-semibold text-[#7DD3FC]">
+        <div className="glass-card flex flex-col justify-center rounded-2xl px-3.5 py-2.5">
+          <p className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">Key</p>
+          <p className="tabular-nums truncate font-mono text-sm font-semibold text-[var(--accent-secondary)]">
             {midiToNoteName(settings.rootSaMidi)} ·{' '}
             {settings.scaleMode === 'shuddha' ? '7' : '12'}
           </p>
@@ -422,7 +426,7 @@ export const EarTrainer: React.FC = () => {
       <MicStatusBanner compact />
 
       {/* Center Hold-Progress Ring Card */}
-      <div className="studio-card flex flex-col items-center gap-4 rounded-2xl px-5 py-6 text-center">
+      <div className="glass-card flex flex-col items-center gap-4 rounded-2xl px-5 py-6 text-center">
         <div className="relative flex h-36 w-36 items-center justify-center">
           <svg className="h-full w-full -rotate-90" viewBox="0 0 128 128">
             <circle
@@ -430,7 +434,7 @@ export const EarTrainer: React.FC = () => {
               cy="64"
               r={ringRadius}
               fill="none"
-              stroke="rgba(125,211,252,0.12)"
+              stroke="rgba(255,255,255,0.1)"
               strokeWidth="8"
             />
             <circle
@@ -438,7 +442,7 @@ export const EarTrainer: React.FC = () => {
               cy="64"
               r={ringRadius}
               fill="none"
-              stroke={justScored ? '#34D399' : '#38BDF8'}
+              stroke={justScored ? 'var(--brick-hit)' : 'var(--accent-primary)'}
               strokeWidth="8"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
@@ -450,8 +454,8 @@ export const EarTrainer: React.FC = () => {
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             {justScored ? (
               <>
-                <CheckCircle2 className="h-8 w-8 text-[#34D399]" />
-                <span className="mt-1 font-mono text-sm font-bold text-[#34D399]">
+                <CheckCircle2 className="h-8 w-8 text-[var(--brick-hit)]" />
+                <span className="mt-1 font-mono text-sm font-bold text-[var(--brick-hit)]">
                   {classical ? targetSwaraDef.short : targetWestern}
                 </span>
               </>
@@ -461,22 +465,28 @@ export const EarTrainer: React.FC = () => {
                   <SwaraGlyph
                     short={targetSwaraDef.short}
                     octave={target.octave}
-                    className="font-display text-3xl font-bold text-[#7DD3FC]"
+                    className="font-display text-3xl font-bold text-[var(--accent-secondary)]"
                   />
-                  <span className="mt-1 text-[10px] text-slate-400">{targetSwaraDef.name}</span>
+                  <span className="mt-1 text-[10px] text-[var(--text-secondary)]">
+                    {targetSwaraDef.name}
+                  </span>
                 </>
               ) : (
                 <>
-                  <span className="font-mono text-2xl font-bold text-[#7DD3FC]">
+                  <span className="font-mono text-2xl font-bold text-[var(--accent-secondary)]">
                     {targetWestern}
                   </span>
-                  <span className="mt-1 text-[10px] text-slate-400">{targetSwaraDef.short}</span>
+                  <span className="mt-1 text-[10px] text-[var(--text-muted)]">
+                    {targetSwaraDef.short}
+                  </span>
                 </>
               )
             ) : (
               <>
-                <span className="font-display text-3xl font-bold text-slate-300">?</span>
-                <span className="mt-0.5 font-mono text-[10px] text-slate-500">
+                <span className="font-display text-3xl font-bold text-[var(--text-primary)]">
+                  ?
+                </span>
+                <span className="tabular-nums mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                   {hasStarted ? `${Math.round(holdProgress * 100)}%` : 'Ready'}
                 </span>
               </>
@@ -485,8 +495,8 @@ export const EarTrainer: React.FC = () => {
         </div>
 
         <div>
-          <p className="text-sm font-medium text-slate-200">{statusText}</p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="text-sm font-medium text-[var(--text-primary)]">{statusText}</p>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
             {hasStarted && liveCentsToTarget !== null && !justScored
               ? Math.abs(liveCentsToTarget) <= TOLERANCE_CENTS
                 ? 'Holding inside ±20¢… keep it steady!'
@@ -504,7 +514,7 @@ export const EarTrainer: React.FC = () => {
               type="button"
               id="btn-ear-start"
               onClick={() => void startNextRound(false)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#38BDF8] px-6 text-sm font-semibold text-[#05080F] shadow-lg shadow-[#38BDF8]/25 transition hover:bg-[#7DD3FC] active:scale-[0.98]"
+              className="btn-studio-primary inline-flex min-h-[44px] items-center gap-2 rounded-xl px-6 text-sm font-semibold"
             >
               <Play className="h-4 w-4 fill-current" />
               Play First Note
@@ -514,7 +524,7 @@ export const EarTrainer: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void playTarget(target)}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#38BDF8] px-4 text-sm font-semibold text-[#05080F] transition hover:bg-[#7DD3FC] active:scale-[0.98]"
+                className="btn-studio-primary inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-sm font-semibold"
               >
                 <Volume2 className="h-4 w-4" />
                 Replay Note
@@ -522,7 +532,7 @@ export const EarTrainer: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void startNextRound(true)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-4 text-sm font-medium text-slate-200 transition hover:border-[#38BDF8]/40 active:scale-[0.98]"
+                className="btn-studio-secondary inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 text-sm font-medium"
               >
                 <SkipForward className="h-4 w-4" />
                 Skip
@@ -531,7 +541,7 @@ export const EarTrainer: React.FC = () => {
                 type="button"
                 id="btn-ear-stop"
                 onClick={stopSession}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#F87171]/40 bg-[#F87171]/15 px-4 text-sm font-semibold text-red-100 transition hover:bg-[#F87171]/25 active:scale-[0.98]"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--brick-miss)]/40 bg-[var(--brick-miss-soft)] px-4 text-sm font-semibold text-[var(--brick-miss)] transition hover:opacity-90 active:scale-[0.98]"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 Stop
@@ -542,7 +552,7 @@ export const EarTrainer: React.FC = () => {
           <button
             type="button"
             onClick={() => setRevealed((r) => !r)}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3.5 text-xs font-semibold text-slate-300 transition hover:border-[#38BDF8]/40 hover:text-white"
+            className="glass-pill inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
           >
             {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             {revealed ? 'Hide Hint' : 'Peek Note'}
@@ -554,8 +564,8 @@ export const EarTrainer: React.FC = () => {
             onClick={() => setBlindMode((b) => !b)}
             className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
               blindMode
-                ? 'bg-[#38BDF8] text-[#05080F]'
-                : 'border border-[#1C2B45] bg-[#05080F] text-slate-300 hover:border-[#38BDF8]/40 hover:text-white'
+                ? 'btn-studio-primary'
+                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {blindMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -567,8 +577,8 @@ export const EarTrainer: React.FC = () => {
             onClick={() => void toggleTanpura()}
             className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
               tanpuraPlaying
-                ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-                : 'bg-[#05080F] text-slate-400 ring-1 ring-[#1C2B45] hover:text-slate-200'
+                ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {classical
