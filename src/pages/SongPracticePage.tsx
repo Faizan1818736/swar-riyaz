@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   Play,
@@ -19,6 +19,11 @@ import {
   Maximize2,
   FileText,
   Award,
+  Circle,
+  Square,
+  Bell,
+  BellOff,
+  Timer,
 } from 'lucide-react';
 import type { PitchSample, ReferencePitchPoint } from '../types';
 import { audioEngine } from '../audio/audioEngine';
@@ -29,7 +34,7 @@ import {
   type DetectedSaResult,
 } from '../audio/pitchExtractor';
 import { extractPitchWithSwiftF0 } from '../services/swiftF0Extractor';
-import { getCentsDifference, midiToNoteName } from '../music/swaras';
+import { getCentsDifference, getSwaraForMidi, midiToNoteName } from '../music/swaras';
 import {
   BRICK_TOLERANCE_CENTS,
   BrickAccuracyBuffer,
@@ -37,13 +42,29 @@ import {
   segmentCurveToBricks,
   type VocalTakeScore,
 } from '../services/vocalScoring';
+import {
+  deleteTake,
+  getPreferredRecorderMimeType,
+  listTakesForSong,
+  saveTake,
+  type StoredTake,
+} from '../services/recordingStore';
+import {
+  BrickGuideSynth,
+  SongAudioGraph,
+  VoicePolishChain,
+  loadMicSyncOffsetMs,
+  playCountInClick,
+  saveMicSyncOffsetMs,
+  type SongAudioMode,
+} from '../services/songStudioAudio';
 import { useApp } from '../context/AppContext';
 import { PitchGraph } from '../components/PitchGraph';
 import { MelodyMinimap } from '../components/MelodyMinimap';
 import { CinemaFullscreen } from '../components/CinemaFullscreen';
 import { Scorecard } from '../components/Scorecard';
 import { MicStatusBanner } from '../components/MicStatusBanner';
-import { RecorderControl } from '../components/RecorderControl';
+import { TakeReviewDrawer } from '../components/TakeReviewDrawer';
 
 interface LyricLine {
   timeMs: number;
@@ -93,12 +114,23 @@ function saveSongLyricsRaw(fileName: string | null, raw: string): void {
 
 type PitchEngineMode = 'swiftf0' | 'yin';
 type VocalRangeId = 'low' | 'high';
+type OctaveShift = -1 | 0 | 1;
+type ActiveAudioStem = 'original' | 'instrumental';
+
 const VOCAL_RANGES: Record<VocalRangeId, { label: string; fmin: number; fmax: number }> = {
   low: { label: 'Low / Male (65–800 Hz)', fmin: 65, fmax: 800 },
   high: { label: 'High / Female (120–1200 Hz)', fmin: 120, fmax: 1200 },
 };
+
 type SpeedOption = 0.6 | 0.75 | 0.9 | 1.0;
 const SPEED_OPTIONS: SpeedOption[] = [0.6, 0.75, 0.9, 1.0];
+
+const SONG_AUDIO_MODES: { id: SongAudioMode; label: string; short: string }[] = [
+  { id: 'full', label: 'Full', short: 'Full' },
+  { id: 'low', label: 'Low', short: 'Low' },
+  { id: 'karaoke', label: 'Karaoke', short: 'Cut' },
+  { id: 'muted', label: 'Muted', short: 'Mute' },
+];
 
 type EngineStatus =
   | { kind: 'idle' }
@@ -146,6 +178,7 @@ export const SongPracticePage: React.FC = () => {
   const [vocalUrl, setVocalUrl] = useState<string | null>(null);
   const [bgFileName, setBgFileName] = useState<string | null>(null);
   const [bgUrl, setBgUrl] = useState<string | null>(null);
+  const [activeStem, setActiveStem] = useState<ActiveAudioStem>('original');
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -153,12 +186,12 @@ export const SongPracticePage: React.FC = () => {
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [speed, setSpeed] = useState<SpeedOption>(1.0);
 
-  // Mixer state
-  const [vocalOn, setVocalOn] = useState(true);
-  const [vocalVol, setVocalVol] = useState(0.85);
-  const [bgOn, setBgOn] = useState(true);
-  const [bgVol, setBgVol] = useState(0.65);
+  // Song Audio Mode (Full / Low / Karaoke / Muted), Brick Guide, Octave Shift
+  const [audioMode, setAudioMode] = useState<SongAudioMode>('full');
+  const [songVolume, setSongVolume] = useState(0.95);
   const [vocalFilterOn, setVocalFilterOn] = useState(false);
+  const [brickGuideOn, setBrickGuideOn] = useState(false);
+  const [octaveShift, setOctaveShift] = useState<OctaveShift>(0);
 
   // A–B Loop state
   const [loopA, setLoopA] = useState<number | null>(null);
@@ -189,15 +222,35 @@ export const SongPracticePage: React.FC = () => {
     secondary: string | null;
   }>({ primary: null, progress: undefined, secondary: null });
 
+  // Voice Recorder + 3-2-1 Count-In state
+  const [countInEnabled, setCountInEnabled] = useState(true);
+  const [countInValue, setCountInValue] = useState<number | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const [recordError, setRecordError] = useState<string | null>(null);
+
+  // Saved Takes & Studio Review Player state
+  const [savedTakes, setSavedTakes] = useState<StoredTake[]>([]);
+  const [activeTake, setActiveTake] = useState<StoredTake | null>(null);
+  const [reviewUrl, setReviewUrl] = useState<string | null>(null);
+  const [reviewPlaying, setReviewPlaying] = useState(false);
+  const [reviewTimeSec, setReviewTimeSec] = useState(0);
+  const [reviewMixWithSong, setReviewMixWithSong] = useState(true);
+  const [reviewVoiceVol, setReviewVoiceVol] = useState(1.0);
+  const [reviewSongVol, setReviewSongVol] = useState(0.75);
+  const [studioPolish, setStudioPolish] = useState(true);
+  const [micSyncOffsetMs, setMicSyncOffsetMs] = useState<number>(() => loadMicSyncOffsetMs());
+
   // Audio elements & Web Audio graph refs
   const vocalAudioRef = useRef<HTMLAudioElement | null>(null);
   const bgAudioRef = useRef<HTMLAudioElement | null>(null);
-  const vocalSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const bgSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const vocalGainRef = useRef<GainNode | null>(null);
-  const bgGainRef = useRef<GainNode | null>(null);
-  const vocalHpRef = useRef<BiquadFilterNode | null>(null);
-  const vocalLpRef = useRef<BiquadFilterNode | null>(null);
+  const reviewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const vocalGraphRef = useRef<SongAudioGraph | null>(null);
+  const bgGraphRef = useRef<SongAudioGraph | null>(null);
+  const voicePolishRef = useRef<VoicePolishChain | null>(null);
+  const brickGuideRef = useRef<BrickGuideSynth>(new BrickGuideSynth());
+
   const rawVocalBufferRef = useRef<AudioBuffer | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
 
@@ -205,37 +258,109 @@ export const SongPracticePage: React.FC = () => {
   vocalUrlRef.current = vocalUrl;
   const bgUrlRef = useRef<string | null>(null);
   bgUrlRef.current = bgUrl;
+  const reviewUrlRef = useRef<string | null>(null);
+  reviewUrlRef.current = reviewUrl;
 
+  const isMountedRef = useRef(true);
   const referenceTimeMsRef = useRef(0);
-  const referenceCurveRef = useRef<ReferencePitchPoint[] | null>(null);
-  referenceCurveRef.current = referenceCurve;
   const isPlayingRef = useRef(false);
   isPlayingRef.current = isPlaying;
   const loopARef = useRef<number | null>(null);
   loopARef.current = loopA;
   const loopBRef = useRef<number | null>(null);
   loopBRef.current = loopB;
+  const brickGuideOnRef = useRef(brickGuideOn);
+  brickGuideOnRef.current = brickGuideOn;
+  const octaveShiftRef = useRef<OctaveShift>(octaveShift);
+  octaveShiftRef.current = octaveShift;
+  const activeStemRef = useRef<ActiveAudioStem>(activeStem);
+  activeStemRef.current = activeStem;
+  const bgUrlPresentRef = useRef(false);
+  bgUrlPresentRef.current = Boolean(bgUrl);
+  const audioModeRef = useRef<SongAudioMode>(audioMode);
+  audioModeRef.current = audioMode;
+  const songVolumeRef = useRef(songVolume);
+  songVolumeRef.current = songVolume;
+  const vocalFilterOnRef = useRef(vocalFilterOn);
+  vocalFilterOnRef.current = vocalFilterOn;
+
+  // Recorder & Count-in refs
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
+  const recStartedAtRef = useRef(0);
+  const recStartOffsetSecRef = useRef(0);
+  const recSongNameRef = useRef<string>('');
+  const recMimeTypeRef = useRef<string>('audio/webm');
+  const countInTimersRef = useRef<number[]>([]);
+  const isRecordingRef = useRef(false);
+  isRecordingRef.current = isRecording;
+
+  // Take review refs
+  const activeTakeRef = useRef<StoredTake | null>(null);
+  activeTakeRef.current = activeTake;
+  const reviewPlayingRef = useRef(false);
+  reviewPlayingRef.current = reviewPlaying;
+  const reviewMixWithSongRef = useRef(true);
+  reviewMixWithSongRef.current = reviewMixWithSong;
+  const micSyncOffsetMsRef = useRef(micSyncOffsetMs);
+  micSyncOffsetMsRef.current = micSyncOffsetMs;
 
   const matchStatsRef = useRef({ hits: 0, total: 0 });
   const accuracyBufferRef = useRef(new BrickAccuracyBuffer(60000));
   const accumulatorRef = useRef(new VocalTakeAccumulator());
   const lastCueKeyRef = useRef('');
 
-  // Load saved lyrics whenever a new song file is loaded
+  // Load saved lyrics & IndexedDB takes whenever song changes
   useEffect(() => {
     setLyricsRaw(loadSongLyricsRaw(vocalFileName));
+    if (!vocalFileName) {
+      setSavedTakes([]);
+      return;
+    }
+    let cancelled = false;
+    void listTakesForSong(vocalFileName).then((items) => {
+      if (!cancelled) setSavedTakes(items);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [vocalFileName]);
 
-  const parsedLyrics = React.useMemo(() => parseLrcLyrics(lyricsRaw), [lyricsRaw]);
+  const parsedLyrics = useMemo(() => parseLrcLyrics(lyricsRaw), [lyricsRaw]);
   const parsedLyricsRef = useRef(parsedLyrics);
   parsedLyricsRef.current = parsedLyrics;
 
-  const songBricks = React.useMemo(
+  // Base bricks segmented from extracted pitch curve
+  const baseBricks = useMemo(
     () => segmentCurveToBricks(referenceCurve, settings.rootSaMidi).bricks,
     [referenceCurve, settings.rootSaMidi]
   );
+
+  // Apply Octave Shift (-1 / 0 / +1 Oct = ±12 semitones) cleanly to bricks without altering audio speed
+  const songBricks = useMemo(() => {
+    if (octaveShift === 0) return baseBricks;
+    const shiftSt = octaveShift * 12;
+    return baseBricks.map((b) => {
+      const shiftedMidi = Math.max(36, Math.min(84, b.midi + shiftSt));
+      const sw = getSwaraForMidi(shiftedMidi, settings.rootSaMidi);
+      return {
+        ...b,
+        midi: shiftedMidi,
+        semitoneOffset: shiftedMidi - settings.rootSaMidi,
+        westernNote: sw.westernNote,
+        swaraShort: sw.short,
+        octave: sw.octave,
+      };
+    });
+  }, [baseBricks, octaveShift, settings.rootSaMidi]);
+
   const songBricksRef = useRef(songBricks);
   songBricksRef.current = songBricks;
+
+  // Shifted reference curve ref for scoring match accuracy with octaveShift
+  const referenceCurveRef = useRef<ReferencePitchPoint[] | null>(null);
+  referenceCurveRef.current = referenceCurve;
 
   useEffect(() => {
     const durMs = Math.max(
@@ -247,113 +372,88 @@ export const SongPracticePage: React.FC = () => {
     matchStatsRef.current = { hits: 0, total: 0 };
     setMatchAccuracy(null);
     setScorecard(null);
-  }, [referenceCurve, durationSec, songBricks]);
+  }, [referenceCurve, durationSec, octaveShift, settings.rootSaMidi]);
 
-  // Clean up scan jobs, audio playback, Web Audio graph nodes, and object URLs on unmount
-  useEffect(() => {
-    return () => {
-      scanAbortRef.current?.abort();
+  // Helper: push current audio mode & volume state into SongAudioGraph nodes
+  const syncSongGraphGains = useCallback(() => {
+    const useInst = activeStemRef.current === 'instrumental' && bgUrlPresentRef.current;
+    const isReviewing = Boolean(activeTakeRef.current) && reviewPlayingRef.current;
 
-      if (vocalAudioRef.current) {
-        vocalAudioRef.current.pause();
+    if (isReviewing) {
+      const mixGain = reviewMixWithSongRef.current ? reviewSongVol : 0;
+      if (vocalGraphRef.current) {
+        vocalGraphRef.current.applySettings({
+          mode: useInst ? 'muted' : audioModeRef.current === 'muted' ? 'full' : audioModeRef.current,
+          volume: useInst ? 0 : mixGain,
+          vocalFilterOn: false,
+        });
       }
-      if (bgAudioRef.current) {
-        bgAudioRef.current.pause();
+      if (bgGraphRef.current) {
+        bgGraphRef.current.applySettings({
+          mode: useInst ? 'full' : 'muted',
+          volume: useInst ? mixGain : 0,
+          vocalFilterOn: false,
+          bypassKaraokeCut: true,
+        });
       }
+      return;
+    }
 
-      if (vocalUrlRef.current) {
-        URL.revokeObjectURL(vocalUrlRef.current);
-        vocalUrlRef.current = null;
-      }
-      if (bgUrlRef.current) {
-        URL.revokeObjectURL(bgUrlRef.current);
-        bgUrlRef.current = null;
-      }
+    if (vocalGraphRef.current) {
+      vocalGraphRef.current.applySettings({
+        mode: useInst ? 'muted' : audioModeRef.current,
+        volume: useInst ? 0 : songVolumeRef.current,
+        vocalFilterOn: vocalFilterOnRef.current,
+      });
+    }
+    if (bgGraphRef.current) {
+      bgGraphRef.current.applySettings({
+        mode: useInst ? audioModeRef.current : 'muted',
+        volume: useInst ? songVolumeRef.current : 0,
+        vocalFilterOn: false,
+        bypassKaraokeCut: true,
+      });
+    }
+  }, [reviewSongVol]);
 
-      try {
-        vocalSourceRef.current?.disconnect();
-        vocalHpRef.current?.disconnect();
-        vocalLpRef.current?.disconnect();
-        vocalGainRef.current?.disconnect();
-        bgSourceRef.current?.disconnect();
-        bgGainRef.current?.disconnect();
-      } catch {
-        // Ignore already-disconnected nodes
-      }
-      vocalSourceRef.current = null;
-      vocalHpRef.current = null;
-      vocalLpRef.current = null;
-      vocalGainRef.current = null;
-      bgSourceRef.current = null;
-      bgGainRef.current = null;
-    };
-  }, []);
-
-  // Wire Web Audio graph once per <audio> element
-  const ensureWebAudioRouting = useCallback(async () => {
+  // Ensure Web Audio graphs exist (safely cached via WeakMap — never calls createMediaElementSource twice!)
+  const ensureSongAudioRouting = useCallback(async () => {
     const ctx = await audioEngine.ensureContext();
-    const vocalEl = vocalAudioRef.current;
-    const bgEl = bgAudioRef.current;
-
-    if (vocalEl && !vocalSourceRef.current) {
-      enablePitchPreservation(vocalEl);
-      const src = ctx.createMediaElementSource(vocalEl);
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = vocalFilterOn ? 300 : 10;
-      hp.Q.value = 0.707;
-
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = vocalFilterOn ? 3400 : 20000;
-      lp.Q.value = 0.707;
-
-      const gain = ctx.createGain();
-      gain.gain.value = vocalOn ? vocalVol : 0;
-
-      src.connect(hp);
-      hp.connect(lp);
-      lp.connect(gain);
-      gain.connect(ctx.destination);
-
-      vocalSourceRef.current = src;
-      vocalHpRef.current = hp;
-      vocalLpRef.current = lp;
-      vocalGainRef.current = gain;
+    if (vocalAudioRef.current && !vocalGraphRef.current) {
+      enablePitchPreservation(vocalAudioRef.current);
+      vocalGraphRef.current = new SongAudioGraph(ctx, vocalAudioRef.current);
     }
-
-    if (bgEl && !bgSourceRef.current) {
-      enablePitchPreservation(bgEl);
-      const src = ctx.createMediaElementSource(bgEl);
-      const gain = ctx.createGain();
-      gain.gain.value = bgOn ? bgVol : 0;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-
-      bgSourceRef.current = src;
-      bgGainRef.current = gain;
+    if (bgAudioRef.current && !bgGraphRef.current) {
+      enablePitchPreservation(bgAudioRef.current);
+      bgGraphRef.current = new SongAudioGraph(ctx, bgAudioRef.current);
     }
-  }, [vocalFilterOn, vocalOn, vocalVol, bgOn, bgVol]);
+    syncSongGraphGains();
+  }, [syncSongGraphGains]);
 
-  // Keep gains, bandpass filter, and playbackRate updated live
+  const ensureReviewVoiceRouting = useCallback(async () => {
+    const ctx = await audioEngine.ensureContext();
+    if (reviewAudioRef.current && !voicePolishRef.current) {
+      voicePolishRef.current = new VoicePolishChain(ctx, reviewAudioRef.current);
+    }
+    voicePolishRef.current?.applySettings({
+      polishEnabled: studioPolish,
+      volume: reviewVoiceVol,
+    });
+  }, [studioPolish, reviewVoiceVol]);
+
+  // Sync gains & filters reactively
   useEffect(() => {
-    const ctx = audioEngine.ctx;
-    if (vocalGainRef.current && ctx) {
-      vocalGainRef.current.gain.setTargetAtTime(vocalOn ? vocalVol : 0, ctx.currentTime, 0.02);
-    }
-    if (bgGainRef.current && ctx) {
-      bgGainRef.current.gain.setTargetAtTime(bgOn ? bgVol : 0, ctx.currentTime, 0.02);
-    }
-    if (vocalHpRef.current && vocalLpRef.current && ctx) {
-      vocalHpRef.current.frequency.setTargetAtTime(vocalFilterOn ? 300 : 10, ctx.currentTime, 0.03);
-      vocalLpRef.current.frequency.setTargetAtTime(
-        vocalFilterOn ? 3400 : 20000,
-        ctx.currentTime,
-        0.03
-      );
-    }
-  }, [vocalOn, vocalVol, bgOn, bgVol, vocalFilterOn]);
+    syncSongGraphGains();
+  }, [audioMode, songVolume, vocalFilterOn, activeStem, bgUrl, reviewPlaying, reviewMixWithSong, reviewSongVol, syncSongGraphGains]);
 
+  useEffect(() => {
+    voicePolishRef.current?.applySettings({
+      polishEnabled: studioPolish,
+      volume: reviewVoiceVol,
+    });
+  }, [studioPolish, reviewVoiceVol]);
+
+  // Sync playbackRate with pitch preservation
   useEffect(() => {
     if (vocalAudioRef.current) {
       enablePitchPreservation(vocalAudioRef.current);
@@ -364,6 +464,85 @@ export const SongPracticePage: React.FC = () => {
       bgAudioRef.current.playbackRate = speed;
     }
   }, [speed, vocalUrl, bgUrl]);
+
+  // Silence brick guide whenever turned off or paused
+  useEffect(() => {
+    if (!brickGuideOn || !isPlaying || reviewPlaying) {
+      brickGuideRef.current.silence();
+    }
+  }, [brickGuideOn, isPlaying, reviewPlaying]);
+
+  const clearCountInTimers = useCallback(() => {
+    for (const id of countInTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    countInTimersRef.current = [];
+    setCountInValue(null);
+  }, []);
+
+  const stopRecordingTake = useCallback(() => {
+    if (recTimerRef.current !== null) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+  }, []);
+
+  // Full cleanup on unmount (save active partial recording safely, release URLs & audio nodes)
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      scanAbortRef.current?.abort();
+      for (const id of countInTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      countInTimersRef.current = [];
+      if (recTimerRef.current !== null) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      brickGuideRef.current.dispose();
+
+      vocalAudioRef.current?.pause();
+      bgAudioRef.current?.pause();
+      reviewAudioRef.current?.pause();
+
+      vocalGraphRef.current?.disconnect();
+      bgGraphRef.current?.disconnect();
+      voicePolishRef.current?.disconnect();
+      vocalGraphRef.current = null;
+      bgGraphRef.current = null;
+      voicePolishRef.current = null;
+
+      if (vocalUrlRef.current) {
+        URL.revokeObjectURL(vocalUrlRef.current);
+        vocalUrlRef.current = null;
+      }
+      if (bgUrlRef.current) {
+        URL.revokeObjectURL(bgUrlRef.current);
+        bgUrlRef.current = null;
+      }
+      if (reviewUrlRef.current) {
+        URL.revokeObjectURL(reviewUrlRef.current);
+        reviewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Offline pitch curve scan helper (SwiftF0 AI default with visible fallback status to Fast YIN)
   const runExtraction = useCallback(
@@ -393,7 +572,6 @@ export const SongPracticePage: React.FC = () => {
         });
         if (controller.signal.aborted) return null;
 
-        // Discard low-confidence frames, enforce vocal bounds, and apply 5-point median filter
         const filteredCurve: ReferencePitchPoint[] = rawCurve.map((pt) =>
           pt.frequency !== null &&
           pt.clarity >= 0.72 &&
@@ -431,7 +609,6 @@ export const SongPracticePage: React.FC = () => {
               setEngineStatus({ kind: 'swiftf0' });
             }
           } catch (err) {
-            // Visible fallback to existing YIN extractor if WASM/ONNX fails to initialize or run
             if (controller.signal.aborted) return;
             const reason = formatShortErrorReason(err);
             console.warn('[SwiftF0] Falling back to YIN:', err);
@@ -476,22 +653,40 @@ export const SongPracticePage: React.FC = () => {
     }
   };
 
+  const closeActiveTake = useCallback(() => {
+    if (reviewAudioRef.current) {
+      reviewAudioRef.current.pause();
+    }
+    setReviewPlaying(false);
+    setReviewTimeSec(0);
+    setActiveTake(null);
+    if (reviewUrlRef.current) {
+      URL.revokeObjectURL(reviewUrlRef.current);
+      reviewUrlRef.current = null;
+    }
+    setReviewUrl(null);
+  }, []);
+
   const handleVocalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
     scanAbortRef.current?.abort();
+    clearCountInTimers();
+    stopRecordingTake();
+    closeActiveTake();
     setIsPlaying(false);
+    brickGuideRef.current.silence();
     vocalAudioRef.current?.pause();
     bgAudioRef.current?.pause();
     setLoopA(null);
     setLoopB(null);
     setCurrentTimeSec(0);
     setDurationSec(0);
+    setActiveStem('original');
     referenceTimeMsRef.current = 0;
 
-    // Clear previous track analysis so a failed upload never leaves stale curves behind
     rawVocalBufferRef.current = null;
     setReferenceCurve(null);
     setDetectedSa(null);
@@ -500,8 +695,10 @@ export const SongPracticePage: React.FC = () => {
     matchStatsRef.current = { hits: 0, total: 0 };
     setMatchAccuracy(null);
     setInRangeNow(null);
+    setRecordError(null);
 
-    if (vocalUrl) URL.revokeObjectURL(vocalUrl);
+    // Clear graph cache reference if element URL changes (actual <audio> element stays mounted cleanly via WeakMap)
+    if (vocalUrlRef.current) URL.revokeObjectURL(vocalUrlRef.current);
     const nextUrl = URL.createObjectURL(file);
     setVocalUrl(nextUrl);
     setVocalFileName(file.name);
@@ -527,13 +724,12 @@ export const SongPracticePage: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
-    if (bgUrl) URL.revokeObjectURL(bgUrl);
+    if (bgUrlRef.current) URL.revokeObjectURL(bgUrlRef.current);
     const nextUrl = URL.createObjectURL(file);
     setBgUrl(nextUrl);
     setBgFileName(file.name);
-    setBgOn(true);
+    setActiveStem('instrumental');
 
-    // Sync immediately if vocal audio exists
     if (bgAudioRef.current && vocalAudioRef.current) {
       bgAudioRef.current.currentTime = vocalAudioRef.current.currentTime;
     }
@@ -547,59 +743,422 @@ export const SongPracticePage: React.FC = () => {
     }
   };
 
-  const seekTo = useCallback((sec: number) => {
-    const clamped = Math.max(0, Math.min(durationSec || 0, sec));
-    if (vocalAudioRef.current) vocalAudioRef.current.currentTime = clamped;
-    if (bgAudioRef.current && bgUrl) bgAudioRef.current.currentTime = clamped;
-    referenceTimeMsRef.current = clamped * 1000;
-    setCurrentTimeSec(clamped);
-  }, [durationSec, bgUrl]);
+  const seekTo = useCallback(
+    (sec: number) => {
+      const clamped = Math.max(0, Math.min(durationSec || 0, sec));
+      if (vocalAudioRef.current) vocalAudioRef.current.currentTime = clamped;
+      if (bgAudioRef.current && bgUrl) bgAudioRef.current.currentTime = clamped;
+      referenceTimeMsRef.current = clamped * 1000;
+      setCurrentTimeSec(clamped);
+    },
+    [durationSec, bgUrl]
+  );
 
-  const togglePlay = async () => {
+  const startPlaybackInternal = useCallback(async (): Promise<boolean> => {
     const vocalEl = vocalAudioRef.current;
-    if (!vocalEl || !vocalUrl) return;
+    if (!vocalEl || !vocalUrl) return false;
 
     try {
-      await ensureWebAudioRouting();
+      await ensureSongAudioRouting();
     } catch {
       setScanError('Audio playback could not start. Tap Play again.');
+      return false;
+    }
+
+    if (durationSec > 0 && vocalEl.currentTime >= durationSec - 0.05) {
+      const restartAt = loopA !== null && loopB !== null && loopB > loopA ? loopA : 0;
+      vocalEl.currentTime = restartAt;
+      referenceTimeMsRef.current = restartAt * 1000;
+    }
+
+    enablePitchPreservation(vocalEl);
+    vocalEl.playbackRate = speed;
+
+    const bgEl = bgAudioRef.current;
+    if (bgEl && bgUrl) {
+      enablePitchPreservation(bgEl);
+      bgEl.playbackRate = speed;
+      bgEl.currentTime = vocalEl.currentTime;
+    }
+
+    try {
+      await vocalEl.play();
+      if (bgEl && bgUrl) {
+        await bgEl.play().catch(() => undefined);
+      }
+      setIsPlaying(true);
+      syncSongGraphGains();
+      return true;
+    } catch {
+      setScanError('Playback blocked — tap Play again.');
+      return false;
+    }
+  }, [vocalUrl, bgUrl, durationSec, loopA, loopB, speed, ensureSongAudioRouting, syncSongGraphGains]);
+
+  const pauseAll = useCallback(() => {
+    clearCountInTimers();
+    if (isRecordingRef.current) {
+      stopRecordingTake();
+    }
+    vocalAudioRef.current?.pause();
+    bgAudioRef.current?.pause();
+    brickGuideRef.current.silence();
+    setIsPlaying(false);
+  }, [clearCountInTimers, stopRecordingTake]);
+
+  const togglePlay = useCallback(async () => {
+    if (!vocalUrl) return;
+    if (activeTakeRef.current && reviewPlayingRef.current) {
+      reviewAudioRef.current?.pause();
+      setReviewPlaying(false);
+    }
+    if (isPlaying || countInValue !== null) {
+      pauseAll();
+      return;
+    }
+    await startPlaybackInternal();
+  }, [vocalUrl, isPlaying, countInValue, pauseAll, startPlaybackInternal]);
+
+  const startMediaRecorderOnCurrentOffset = useCallback(async () => {
+    setRecordError(null);
+    if (typeof MediaRecorder === 'undefined') {
+      setRecordError('Voice recording is not supported on this device.');
+      return false;
+    }
+
+    let stream = audioEngine.getMediaStream();
+    if (!stream || stream.getAudioTracks().every((t) => t.readyState === 'ended')) {
+      const ok = await startMic();
+      if (!ok) {
+        setRecordError('Enable microphone access to record.');
+        return false;
+      }
+      stream = audioEngine.getMediaStream();
+    }
+    if (!stream) {
+      setRecordError('Microphone stream unavailable.');
+      return false;
+    }
+
+    // Reset live take accuracy accumulator for clean take score summary
+    accumulatorRef.current.reset();
+    matchStatsRef.current = { hits: 0, total: 0 };
+    setMatchAccuracy(null);
+
+    const mimeType = getPreferredRecorderMimeType();
+    try {
+      const rec = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recChunksRef.current = [];
+      recMimeTypeRef.current = mimeType || rec.mimeType || 'audio/webm';
+      recStartOffsetSecRef.current = vocalAudioRef.current?.currentTime ?? 0;
+      recSongNameRef.current = vocalFileName ?? 'Untitled Song';
+      recStartedAtRef.current = Date.now();
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recChunksRef.current.push(ev.data);
+        }
+      };
+
+      rec.onstop = () => {
+        const chunks = recChunksRef.current;
+        recChunksRef.current = [];
+        const duration = Math.max(0.2, (Date.now() - recStartedAtRef.current) / 1000);
+        const finalMime = recMimeTypeRef.current || 'audio/webm';
+        const songKey = recSongNameRef.current;
+        const startOffset = recStartOffsetSecRef.current;
+
+        if (recTimerRef.current !== null) {
+          window.clearInterval(recTimerRef.current);
+          recTimerRef.current = null;
+        }
+
+        if (isMountedRef.current) {
+          setIsRecording(false);
+          setRecordElapsedSec(0);
+        }
+
+        if (chunks.length === 0 || duration < 0.35) return;
+
+        const blob = new Blob(chunks, { type: finalMime });
+        let scoreSummary: StoredTake['scoreSummary'];
+        if (accumulatorRef.current.getSampleCount() >= 4) {
+          const sc = accumulatorRef.current.finalize({
+            sourceId: `song-${songKey}`,
+            sourceType: 'song',
+            title: songKey.replace(/\.[^/.]+$/, ''),
+            rootSaMidi: settings.rootSaMidi,
+          });
+          scoreSummary = {
+            overallScore: sc.overallScore,
+            onPitchPercent: sc.onPitchPercent,
+            tuningBiasLabel: sc.tuningBiasLabel,
+          };
+          if (isMountedRef.current) {
+            setScorecard(sc);
+          }
+        }
+
+        const take: StoredTake = {
+          id: `take-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          songName: songKey,
+          createdAt: Date.now(),
+          durationSec: duration,
+          startOffsetSec: startOffset,
+          mimeType: finalMime,
+          blob,
+          scoreSummary,
+        };
+
+        void saveTake(take).then((updated) => {
+          if (isMountedRef.current && songKey === vocalFileName) {
+            setSavedTakes(updated);
+          }
+        });
+      };
+
+      rec.start(250);
+      recorderRef.current = rec;
+      setIsRecording(true);
+      setRecordElapsedSec(0);
+      recTimerRef.current = window.setInterval(() => {
+        if (isMountedRef.current) {
+          setRecordElapsedSec((Date.now() - recStartedAtRef.current) / 1000);
+        }
+      }, 200);
+      return true;
+    } catch {
+      setRecordError('Could not start voice recorder.');
+      return false;
+    }
+  }, [startMic, vocalFileName, settings.rootSaMidi]);
+
+  const handleToggleRecord = useCallback(async () => {
+    if (!vocalUrl) return;
+
+    // Cancel active count-in if tapped again
+    if (countInValue !== null) {
+      clearCountInTimers();
+      return;
+    }
+
+    // Stop recording + pause playback cleanly
+    if (isRecording) {
+      stopRecordingTake();
+      vocalAudioRef.current?.pause();
+      bgAudioRef.current?.pause();
+      brickGuideRef.current.silence();
+      setIsPlaying(false);
+      return;
+    }
+
+    // Close take review playback before recording a new take
+    if (activeTakeRef.current) {
+      closeActiveTake();
+    }
+
+    setRecordError(null);
+    // Ensure mic is unlocked BEFORE count-in so playback & recording start simultaneously
+    if (micStatus !== 'active') {
+      const ok = await startMic();
+      if (!ok) {
+        setRecordError('Enable microphone access to record.');
+        return;
+      }
+    }
+
+    await ensureSongAudioRouting().catch(() => undefined);
+
+    // If song is at the end, rewind to A or 0 before recording
+    const vocalEl = vocalAudioRef.current;
+    if (vocalEl && durationSec > 0 && vocalEl.currentTime >= durationSec - 0.1) {
+      seekTo(loopA !== null && loopB !== null && loopB > loopA ? loopA : 0);
+    }
+
+    const beginNow = async () => {
+      const recOk = await startMediaRecorderOnCurrentOffset();
+      if (!recOk) return;
+      await startPlaybackInternal();
+    };
+
+    if (!countInEnabled) {
+      await beginNow();
+      return;
+    }
+
+    // Crisp 3-2-1 count-in with subtle beat clicks
+    clearCountInTimers();
+    setCountInValue(3);
+    void playCountInClick(false);
+
+    const t1 = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setCountInValue(2);
+      void playCountInClick(false);
+    }, 650);
+    const t2 = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setCountInValue(1);
+      void playCountInClick(true);
+    }, 1300);
+    const t3 = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setCountInValue(null);
+      countInTimersRef.current = [];
+      void beginNow();
+    }, 1950);
+
+    countInTimersRef.current = [t1, t2, t3];
+  }, [
+    vocalUrl,
+    countInValue,
+    isRecording,
+    micStatus,
+    startMic,
+    ensureSongAudioRouting,
+    durationSec,
+    loopA,
+    loopB,
+    seekTo,
+    countInEnabled,
+    clearCountInTimers,
+    stopRecordingTake,
+    closeActiveTake,
+    startMediaRecorderOnCurrentOffset,
+    startPlaybackInternal,
+  ]);
+
+  // ─── Take Review Playback Handlers ───
+  const handleSelectTake = useCallback(
+    (take: StoredTake | null) => {
+      if (!take) {
+        closeActiveTake();
+        return;
+      }
+      pauseAll();
+      if (reviewUrlRef.current) {
+        URL.revokeObjectURL(reviewUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(take.blob);
+      reviewUrlRef.current = nextUrl;
+      setActiveTake(take);
+      setReviewUrl(nextUrl);
+      setReviewTimeSec(0);
+      setReviewPlaying(false);
+      // Align song playhead & runway to where this take began
+      seekTo(take.startOffsetSec);
+    },
+    [closeActiveTake, pauseAll, seekTo]
+  );
+
+  const handleDeleteTake = useCallback(
+    async (id: string) => {
+      if (activeTakeRef.current?.id === id) {
+        closeActiveTake();
+      }
+      await deleteTake(id);
+      if (vocalFileName) {
+        const updated = await listTakesForSong(vocalFileName);
+        if (isMountedRef.current) setSavedTakes(updated);
+      }
+    },
+    [closeActiveTake, vocalFileName]
+  );
+
+  const syncReviewPositions = useCallback(
+    (takeTimeSec: number) => {
+      const take = activeTakeRef.current;
+      if (!take) return;
+      const clampedTakeTime = Math.max(0, Math.min(take.durationSec, takeTimeSec));
+      if (reviewAudioRef.current) {
+        reviewAudioRef.current.currentTime = clampedTakeTime;
+      }
+      setReviewTimeSec(clampedTakeTime);
+
+      const songTargetSec = Math.max(
+        0,
+        Math.min(
+          durationSec || take.startOffsetSec + take.durationSec,
+          take.startOffsetSec + clampedTakeTime + micSyncOffsetMsRef.current / 1000
+        )
+      );
+      if (vocalAudioRef.current) vocalAudioRef.current.currentTime = songTargetSec;
+      if (bgAudioRef.current && bgUrl) bgAudioRef.current.currentTime = songTargetSec;
+      referenceTimeMsRef.current = songTargetSec * 1000;
+      setCurrentTimeSec(songTargetSec);
+    },
+    [durationSec, bgUrl]
+  );
+
+  const handleToggleReviewPlay = useCallback(async () => {
+    const take = activeTakeRef.current;
+    const revEl = reviewAudioRef.current;
+    if (!take || !revEl || !reviewUrl) return;
+
+    if (reviewPlaying) {
+      revEl.pause();
+      vocalAudioRef.current?.pause();
+      bgAudioRef.current?.pause();
+      setReviewPlaying(false);
       return;
     }
 
     if (isPlaying) {
-      vocalEl.pause();
-      bgAudioRef.current?.pause();
-      setIsPlaying(false);
-    } else {
-      if (durationSec > 0 && vocalEl.currentTime >= durationSec - 0.05) {
-        const restartAt = loopA !== null && loopB !== null && loopB > loopA ? loopA : 0;
-        vocalEl.currentTime = restartAt;
-        referenceTimeMsRef.current = restartAt * 1000;
-      }
-
-      enablePitchPreservation(vocalEl);
-      vocalEl.playbackRate = speed;
-
-      const bgEl = bgAudioRef.current;
-      if (bgEl && bgUrl) {
-        enablePitchPreservation(bgEl);
-        bgEl.playbackRate = speed;
-        bgEl.currentTime = vocalEl.currentTime;
-      }
-
-      try {
-        await vocalEl.play();
-        if (bgEl && bgUrl) {
-          await bgEl.play().catch(() => undefined);
-        }
-        setIsPlaying(true);
-      } catch {
-        setScanError('Playback blocked — tap Play again.');
-      }
+      pauseAll();
     }
+
+    await ensureReviewVoiceRouting().catch(() => undefined);
+    await ensureSongAudioRouting().catch(() => undefined);
+
+    if (revEl.currentTime >= Math.max(0.2, take.durationSec - 0.1)) {
+      syncReviewPositions(0);
+    } else {
+      syncReviewPositions(revEl.currentTime);
+    }
+
+    try {
+      await revEl.play();
+      if (reviewMixWithSongRef.current && vocalUrl) {
+        const vocalEl = vocalAudioRef.current;
+        if (vocalEl) {
+          enablePitchPreservation(vocalEl);
+          vocalEl.playbackRate = 1.0;
+          await vocalEl.play().catch(() => undefined);
+        }
+        if (bgAudioRef.current && bgUrl) {
+          enablePitchPreservation(bgAudioRef.current);
+          bgAudioRef.current.playbackRate = 1.0;
+          await bgAudioRef.current.play().catch(() => undefined);
+        }
+      }
+      setReviewPlaying(true);
+      syncSongGraphGains();
+    } catch {
+      setReviewPlaying(false);
+    }
+  }, [
+    reviewUrl,
+    reviewPlaying,
+    isPlaying,
+    pauseAll,
+    ensureReviewVoiceRouting,
+    ensureSongAudioRouting,
+    syncReviewPositions,
+    vocalUrl,
+    bgUrl,
+    syncSongGraphGains,
+  ]);
+
+  const handleChangeMicSyncOffsetMs = (ms: number) => {
+    const clamped = Math.max(-200, Math.min(200, Math.round(ms)));
+    setMicSyncOffsetMs(clamped);
+    saveMicSyncOffsetMs(clamped);
   };
 
-  // High-frequency sync loop for pitch graph timeline, A–B loop, and dual-stem drift resync (>30ms)
+  // High-frequency sync loop for brick runway playhead, A–B loop, dual-stem resync, Brick Guide, and Take Review sync
   useEffect(() => {
     let rafId = 0;
     let lastUi = 0;
@@ -607,20 +1166,60 @@ export const SongPracticePage: React.FC = () => {
     const tick = (now: number) => {
       const vocalEl = vocalAudioRef.current;
       const bgEl = bgAudioRef.current;
+      const revEl = reviewAudioRef.current;
 
+      // ─── Take Review Playback Mode ───
+      if (reviewPlayingRef.current && revEl && activeTakeRef.current) {
+        const take = activeTakeRef.current;
+        const revT = revEl.currentTime;
+        const desiredSongT = Math.max(
+          0,
+          take.startOffsetSec + revT + micSyncOffsetMsRef.current / 1000
+        );
+
+        if (reviewMixWithSongRef.current && vocalEl && !vocalEl.paused) {
+          const drift = Math.abs(vocalEl.currentTime - desiredSongT);
+          if (drift > 0.045) {
+            vocalEl.currentTime = desiredSongT;
+          }
+          if (bgEl && bgUrl && !bgEl.paused && Math.abs(bgEl.currentTime - desiredSongT) > 0.045) {
+            bgEl.currentTime = desiredSongT;
+          }
+        }
+
+        referenceTimeMsRef.current = desiredSongT * 1000;
+        brickGuideRef.current.silence();
+
+        if (now - lastUi > 80) {
+          lastUi = now;
+          setReviewTimeSec(revT);
+          setCurrentTimeSec(desiredSongT);
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      // ─── Live Song Practice Mode ───
       if (vocalEl) {
         let t = vocalEl.currentTime;
 
-        // A–B Loop check
+        // A–B Loop check (skip looping while actively recording so takes stay continuous)
         const a = loopARef.current;
         const b = loopBRef.current;
-        if (isPlayingRef.current && a !== null && b !== null && b > a + 0.15 && t >= b) {
+        if (
+          isPlayingRef.current &&
+          !isRecordingRef.current &&
+          a !== null &&
+          b !== null &&
+          b > a + 0.15 &&
+          t >= b
+        ) {
           t = a;
           vocalEl.currentTime = a;
           if (bgEl && bgUrl) bgEl.currentTime = a;
         }
 
-        // Auto-resync background instrumental if drift exceeds 30ms
+        // Auto-resync instrumental stem if drift exceeds 30ms
         if (isPlayingRef.current && bgEl && bgUrl && !bgEl.paused) {
           const drift = Math.abs(bgEl.currentTime - vocalEl.currentTime);
           if (drift > 0.03) {
@@ -628,14 +1227,26 @@ export const SongPracticePage: React.FC = () => {
           }
         }
 
-        referenceTimeMsRef.current = t * 1000;
+        const tMs = t * 1000;
+        referenceTimeMsRef.current = tMs;
+
+        // Soft Brick Guide cue (OFF by default)
+        if (isPlayingRef.current && brickGuideOnRef.current) {
+          const activeBrick = songBricksRef.current.find(
+            (item) => tMs >= item.startMs && tMs <= item.endMs
+          );
+          if (activeBrick) {
+            const freq = 440 * Math.pow(2, (activeBrick.midi - 69) / 12);
+            brickGuideRef.current.setFrequency(freq);
+          } else {
+            brickGuideRef.current.silence();
+          }
+        }
 
         if (now - lastUi > 80) {
           lastUi = now;
           setCurrentTimeSec(t);
 
-          // Update lower-center lyric / note cue overlay
-          const tMs = t * 1000;
           const lyrics = parsedLyricsRef.current;
           let primary: string | null = null;
           let progress: number | undefined;
@@ -661,8 +1272,8 @@ export const SongPracticePage: React.FC = () => {
             }
           } else if (songBricksRef.current.length > 0) {
             const bricks = songBricksRef.current;
-            let bIdx = bricks.findIndex((b) => tMs >= b.startMs && tMs <= b.endMs);
-            if (bIdx === -1) bIdx = bricks.findIndex((b) => b.startMs > tMs);
+            let bIdx = bricks.findIndex((item) => tMs >= item.startMs && tMs <= item.endMs);
+            if (bIdx === -1) bIdx = bricks.findIndex((item) => item.startMs > tMs);
             if (bIdx >= 0) {
               const currB = bricks[bIdx];
               const nextB = bricks[bIdx + 1];
@@ -686,12 +1297,12 @@ export const SongPracticePage: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [bgUrl]);
 
-  // Live Match Accuracy (%) comparing user mic pitch to original singer within ±28 cents
+  // Live Match Accuracy (%) comparing user mic pitch to target (respecting octaveShift!)
   useEffect(() => {
     let lastUi = 0;
     let lastAccSlice = -1;
     return subscribePitch((sample: PitchSample) => {
-      if (!isPlayingRef.current || !referenceCurveRef.current) return;
+      if (!isPlayingRef.current || !referenceCurveRef.current || reviewPlayingRef.current) return;
       const tMs = referenceTimeMsRef.current;
       const refPt = getReferencePitchAtTime(referenceCurveRef.current, tMs);
 
@@ -703,10 +1314,15 @@ export const SongPracticePage: React.FC = () => {
         return;
       }
 
-      const targetMidi = Math.round(69 + 12 * Math.log2(refPt.frequency / 440));
+      // Shift target pitch by ±12 semitones when user activates Octave Shift
+      const shiftedTargetFreq = refPt.frequency * Math.pow(2, octaveShiftRef.current);
+      const targetMidi = Math.max(
+        36,
+        Math.min(84, Math.round(69 + 12 * Math.log2(shiftedTargetFreq / 440)))
+      );
       const signedCents =
         sample.frequency !== null && sample.frequency > 0
-          ? getCentsDifference(sample.frequency, refPt.frequency)
+          ? getCentsDifference(sample.frequency, shiftedTargetFreq)
           : null;
       const isHit = signedCents !== null && Math.abs(signedCents) <= BRICK_TOLERANCE_CENTS;
 
@@ -786,43 +1402,58 @@ export const SongPracticePage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Hidden <audio> elements routed into Web Audio Gain/Filter nodes */}
-      {vocalUrl && (
-        <audio
-          ref={vocalAudioRef}
-          src={vocalUrl}
-          preload="auto"
-          onLoadedMetadata={(e) => {
-            enablePitchPreservation(e.currentTarget);
-            if (!durationSec) setDurationSec(e.currentTarget.duration || 0);
-          }}
-          onEnded={() => {
-            setIsPlaying(false);
-            bgAudioRef.current?.pause();
+      {/* Hidden <audio> elements routed safely via WeakMap cache */}
+      <audio
+        ref={vocalAudioRef}
+        src={vocalUrl ?? undefined}
+        preload="auto"
+        onLoadedMetadata={(e) => {
+          enablePitchPreservation(e.currentTarget);
+          if (!durationSec && Number.isFinite(e.currentTarget.duration)) {
+            setDurationSec(e.currentTarget.duration || 0);
+          }
+        }}
+        onEnded={() => {
+          if (isRecordingRef.current) {
+            stopRecordingTake();
+          }
+          brickGuideRef.current.silence();
+          setIsPlaying(false);
+          bgAudioRef.current?.pause();
+          if (!reviewPlayingRef.current) {
             handleFinalizeSongScore();
-          }}
-        />
-      )}
-      {bgUrl && (
-        <audio
-          ref={bgAudioRef}
-          src={bgUrl}
-          preload="auto"
-          onLoadedMetadata={(e) => {
-            enablePitchPreservation(e.currentTarget);
-          }}
-        />
-      )}
+          }
+        }}
+      />
+      <audio
+        ref={bgAudioRef}
+        src={bgUrl ?? undefined}
+        preload="auto"
+        onLoadedMetadata={(e) => {
+          enablePitchPreservation(e.currentTarget);
+        }}
+      />
+      <audio
+        ref={reviewAudioRef}
+        src={reviewUrl ?? undefined}
+        preload="auto"
+        onEnded={() => {
+          setReviewPlaying(false);
+          vocalAudioRef.current?.pause();
+          bgAudioRef.current?.pause();
+          setReviewTimeSec(0);
+        }}
+      />
 
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-            Song Practice
+            Song Studio
           </h1>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Upload vocals or a song, isolate pitch, slow down without changing key, and match the
-            singer live.
+            Upload a song, switch audio modes, record offline takes with count-in, and review with
+            studio polish.
           </p>
         </div>
 
@@ -847,78 +1478,124 @@ export const SongPracticePage: React.FC = () => {
 
       <MicStatusBanner compact />
 
-      {/* Pitch Engine Toggle, Vocal Range Selector & Stem Splitter Link */}
-      <div className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Pitch Engine
+      {/* Upload Row: Primary Song + Lightweight Optional Instrumental Button */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
+        <label className="glass-card flex flex-1 cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[var(--accent-primary)]/50">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/30">
+            <Mic className="h-4.5 w-4.5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
+              {vocalFileName ? 'Song Loaded' : 'Upload Song or Vocals'}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-secondary)]">
+              {vocalFileName || 'MP3 or WAV — extracts pitch bricks offline'}
+            </p>
+          </div>
+          <Upload className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+          <input
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a"
+            onChange={(e) => void handleVocalUpload(e)}
+            className="hidden"
+          />
+        </label>
+
+        <div className="flex flex-col justify-center gap-1.5 sm:w-[235px]">
+          <label className="glass-pill flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/50">
+            <Music className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {bgFileName ? `Inst: ${bgFileName}` : '+ Load Instrumental (Optional)'}
             </span>
-            <div className="glass-pill inline-flex rounded-xl p-1">
+            <input
+              type="file"
+              accept="audio/*,.mp3,.wav,.m4a"
+              onChange={handleBgUpload}
+              className="hidden"
+            />
+          </label>
+
+          {bgUrl && (
+            <div className="glass-pill flex rounded-xl p-0.5">
               <button
                 type="button"
-                id="btn-engine-swiftf0"
-                onClick={() => handleEngineChange('swiftf0')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  pitchEngine === 'swiftf0'
+                onClick={() => setActiveStem('original')}
+                className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  activeStem === 'original'
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Cpu className="h-3.5 w-3.5" />
-                SwiftF0 AI
+                Original
               </button>
               <button
                 type="button"
-                id="btn-engine-yin"
-                onClick={() => handleEngineChange('yin')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  pitchEngine === 'yin'
+                onClick={() => setActiveStem('instrumental')}
+                className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  activeStem === 'instrumental'
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Zap className="h-3.5 w-3.5" />
-                Fast YIN
+                Instrumental
               </button>
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* Pitch Engine Toggle, Vocal Range Selector & Stem Splitter Link */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="glass-pill inline-flex rounded-xl p-0.5">
+            <button
+              type="button"
+              id="btn-engine-swiftf0"
+              onClick={() => handleEngineChange('swiftf0')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                pitchEngine === 'swiftf0'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Cpu className="h-3 w-3" />
+              SwiftF0 AI
+            </button>
+            <button
+              type="button"
+              id="btn-engine-yin"
+              onClick={() => handleEngineChange('yin')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                pitchEngine === 'yin'
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Zap className="h-3 w-3" />
+              Fast YIN
+            </button>
           </div>
 
-          <a
-            href="https://vocalremover.org"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="glass-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/50"
-          >
-            Split Vocals / Music
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          <div className="glass-pill inline-flex rounded-xl p-0.5">
+            {(['low', 'high'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                id={`btn-range-${id}`}
+                onClick={() => handleVocalRangeChange(id)}
+                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  vocalRange === id
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {id === 'low' ? 'Low (65–800)' : 'High (120–1200)'}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Vocal Range
-            </span>
-            <div className="glass-pill inline-flex rounded-xl p-1">
-              {(['low', 'high'] as const).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  id={`btn-range-${id}`}
-                  onClick={() => handleVocalRangeChange(id)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                    vocalRange === id
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {VOCAL_RANGES[id].label}
-                </button>
-              ))}
-            </div>
-          </div>
-
+        <div className="flex flex-wrap items-center gap-2">
           {engineStatus.kind !== 'idle' && !isScanning && (
             <span
               id="badge-pitch-engine-status"
@@ -929,13 +1606,6 @@ export const SongPracticePage: React.FC = () => {
                   ? 'bg-[var(--pitch-close)]/15 text-[var(--pitch-close)] ring-[var(--pitch-close)]/40'
                   : 'glass-pill text-[var(--text-secondary)] ring-[var(--border-subtle)]'
               }`}
-              title={
-                engineStatus.kind === 'fallback'
-                  ? `Fallback: YIN (${engineStatus.reason})`
-                  : engineStatus.kind === 'swiftf0'
-                  ? 'SwiftF0 AI'
-                  : 'Fast YIN'
-              }
             >
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -955,52 +1625,17 @@ export const SongPracticePage: React.FC = () => {
               </span>
             </span>
           )}
+
+          <a
+            href="https://vocalremover.org"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="glass-pill inline-flex min-h-[30px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/50"
+          >
+            Split Stems
+            <ExternalLink className="h-3 w-3" />
+          </a>
         </div>
-      </div>
-
-      {/* Upload Cards (Vocals + Optional Background Music) */}
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="glass-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[var(--accent-primary)]/50">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/30">
-            <Mic className="h-4.5 w-4.5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
-              {vocalFileName ? 'Vocals / Song Loaded' : 'Upload Vocals or Song'}
-            </p>
-            <p className="truncate text-[11px] text-[var(--text-secondary)]">
-              {vocalFileName || 'MP3 or WAV (required for pitch guide)'}
-            </p>
-          </div>
-          <Upload className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-          <input
-            type="file"
-            accept="audio/*,.mp3,.wav,.m4a"
-            onChange={(e) => void handleVocalUpload(e)}
-            className="hidden"
-          />
-        </label>
-
-        <label className="glass-card flex cursor-pointer items-center gap-3 rounded-2xl p-3.5 transition hover:border-[var(--accent-primary)]/50">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[var(--accent-secondary)] ring-1 ring-[var(--border-strong)]">
-            <Music className="h-4.5 w-4.5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
-              {bgFileName ? 'Instrumental Loaded' : 'Upload Background Music'}
-            </p>
-            <p className="truncate text-[11px] text-[var(--text-secondary)]">
-              {bgFileName || 'Optional instrumental stem (MP3/WAV)'}
-            </p>
-          </div>
-          <Upload className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-          <input
-            type="file"
-            accept="audio/*,.mp3,.wav,.m4a"
-            onChange={handleBgUpload}
-            className="hidden"
-          />
-        </label>
       </div>
 
       {/* Extraction progress / Auto-Detect Key banner */}
@@ -1065,11 +1700,11 @@ export const SongPracticePage: React.FC = () => {
         </div>
       )}
 
-      {/* Minimalist Cinema Brick Runway + Bottom Full-Track Melody Minimap */}
-      <div className="glass-card overflow-hidden rounded-2xl !bg-black shadow-2xl">
+      {/* Minimalist Cinema Brick Runway + 3-2-1 Count-In Overlay + Bottom Melody Minimap */}
+      <div className="glass-card relative overflow-hidden rounded-2xl !bg-black shadow-2xl">
         <PitchGraph
           targetBricks={songBricks}
-          referenceCurve={referenceCurve}
+          referenceCurve={null}
           referenceTimeMsRef={referenceTimeMsRef}
           accuracyBufferRef={accuracyBufferRef}
           windowMs={5200}
@@ -1080,6 +1715,18 @@ export const SongPracticePage: React.FC = () => {
           showHud={false}
           showZoomControls={false}
         />
+
+        {countInValue !== null && !fullscreenOpen && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/55">
+            <span className="tabular-nums font-display text-7xl font-black tracking-tight text-[var(--accent-primary)] drop-shadow">
+              {countInValue}
+            </span>
+            <span className="mt-1 text-xs font-semibold uppercase tracking-[0.2em] text-white/80">
+              Get ready to sing
+            </span>
+          </div>
+        )}
+
         {songBricks.length > 0 && durationSec > 0 && (
           <MelodyMinimap
             bricks={songBricks}
@@ -1137,7 +1784,7 @@ export const SongPracticePage: React.FC = () => {
         </button>
       </div>
 
-      {/* Optional Lightweight .lrc / Paste Lyrics Panel (stored per song in localStorage) */}
+      {/* Synced Lyrics Drawer */}
       {lyricsOpen && (
         <div className="glass-card rounded-2xl p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1189,93 +1836,7 @@ export const SongPracticePage: React.FC = () => {
         </div>
       )}
 
-      {/* Post-Take Vocal Scorecard */}
-      {scorecard && (
-        <Scorecard
-          score={scorecard}
-          onReplay={() => {
-            accuracyBufferRef.current.reset(Math.max(1000, durationSec * 1000));
-            accumulatorRef.current.reset();
-            matchStatsRef.current = { hits: 0, total: 0 };
-            setMatchAccuracy(null);
-            setScorecard(null);
-            seekTo(0);
-            void togglePlay();
-          }}
-          onClose={() => setScorecard(null)}
-        />
-      )}
-
-      {/* Fullscreen Horizontal (Landscape) Cinema Mode */}
-      <CinemaFullscreen
-        open={fullscreenOpen}
-        title={vocalFileName ? vocalFileName.replace(/\.[^/.]+$/, '') : 'Song Practice'}
-        onExit={() => setFullscreenOpen(false)}
-        controls={
-          <>
-            <span className="tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--brick-hit)]">
-              {matchAccuracy !== null ? `${matchAccuracy}% On Pitch` : '—'}
-            </span>
-            <button
-              type="button"
-              onClick={() => void togglePlay()}
-              className="btn-studio-primary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
-            >
-              {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
-              {SPEED_OPTIONS.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setSpeed(opt)}
-                  className={`tabular-nums rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
-                    speed === opt
-                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {opt.toFixed(opt === 0.75 ? 2 : 1)}x
-                </button>
-              ))}
-            </div>
-          </>
-        }
-      >
-        {({ rotated }) => (
-          <>
-            <div className="min-h-0 flex-1">
-              <PitchGraph
-                targetBricks={songBricks}
-                referenceCurve={referenceCurve}
-                referenceTimeMsRef={referenceTimeMsRef}
-                accuracyBufferRef={accuracyBufferRef}
-                windowMs={5200}
-                cinemaMode
-                rotated={rotated}
-                cuePrimary={cueOverlay.primary}
-                cueProgress={cueOverlay.progress}
-                cueSecondary={cueOverlay.secondary}
-              />
-            </div>
-            {songBricks.length > 0 && durationSec > 0 && (
-              <MelodyMinimap
-                bricks={songBricks}
-                durationMs={durationSec * 1000}
-                currentTimeMsRef={referenceTimeMsRef}
-                accuracyBufferRef={accuracyBufferRef}
-                visibleWindowMs={5200}
-                playheadRatio={0.25}
-                onSeek={(ms) => seekTo(ms / 1000)}
-                rotated={rotated}
-              />
-            )}
-          </>
-        )}
-      </CinemaFullscreen>
-
-      {/* Playback, Speed & A-B Loop Deck */}
+      {/* Playback, Recording, Audio Modes, Brick Guide & Octave Shift Deck */}
       <div className="glass-card rounded-2xl p-4">
         {/* Seek Bar with A-B highlight */}
         <div className="flex items-center gap-3">
@@ -1309,9 +1870,9 @@ export const SongPracticePage: React.FC = () => {
           </span>
         </div>
 
-        {/* Transport + Speed + A-B Loop */}
+        {/* Main Transport: Play/Pause, Record, 3-2-1 Count-In, Speed */}
         <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void togglePlay()}
@@ -1331,16 +1892,52 @@ export const SongPracticePage: React.FC = () => {
               )}
             </button>
 
-            {micStatus !== 'active' && (
-              <button
-                type="button"
-                onClick={() => void startMic()}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--brick-hit)]/35 bg-[var(--brick-hit)]/10 px-3 text-xs font-semibold text-[var(--brick-hit)] transition hover:bg-[var(--brick-hit)]/20"
-              >
-                <Mic className="h-3.5 w-3.5" />
-                Mic
-              </button>
-            )}
+            <button
+              type="button"
+              id="btn-song-record"
+              onClick={() => void handleToggleRecord()}
+              disabled={!vocalUrl}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                isRecording
+                  ? 'bg-[var(--brick-miss-soft)] text-[var(--brick-miss)] ring-1 ring-[var(--brick-miss)]/55'
+                  : countInValue !== null
+                  ? 'bg-[var(--pitch-close)]/20 text-[var(--pitch-close)] ring-1 ring-[var(--pitch-close)]/50'
+                  : 'border border-[var(--brick-miss)]/35 bg-[var(--brick-miss-soft)] text-[var(--brick-miss)] hover:border-[var(--brick-miss)]/60'
+              }`}
+            >
+              {isRecording ? (
+                <>
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--brick-miss)]" />
+                  <Square className="h-3 w-3 fill-current" />
+                  <span className="tabular-nums font-mono">{formatTime(recordElapsedSec)}</span>
+                </>
+              ) : countInValue !== null ? (
+                <>
+                  <Timer className="h-3.5 w-3.5" />
+                  <span className="tabular-nums">Count {countInValue}…</span>
+                </>
+              ) : (
+                <>
+                  <Circle className="h-3 w-3 fill-current" />
+                  Record
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              id="btn-count-in-toggle"
+              onClick={() => setCountInEnabled((v) => !v)}
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold transition ${
+                countInEnabled
+                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/45'
+                  : 'glass-pill text-[var(--text-muted)]'
+              }`}
+              title="3-2-1 audio & visual count-in before recording"
+            >
+              <Timer className="h-3 w-3" />
+              3-2-1 {countInEnabled ? 'ON' : 'OFF'}
+            </button>
           </div>
 
           {/* Pitch-Preserving Speed Selector */}
@@ -1350,7 +1947,7 @@ export const SongPracticePage: React.FC = () => {
                 key={opt}
                 type="button"
                 onClick={() => setSpeed(opt)}
-                className={`tabular-nums rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
+                className={`tabular-nums rounded-lg px-2 py-1.5 font-mono text-xs font-semibold transition ${
                   speed === opt
                     ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1360,14 +1957,107 @@ export const SongPracticePage: React.FC = () => {
               </button>
             ))}
           </div>
+        </div>
 
-          {/* A-B Loop Controls */}
-          <div className="flex items-center gap-1.5">
+        {recordError && (
+          <p className="mt-2 text-xs text-[var(--brick-miss)]">{recordError}</p>
+        )}
+
+        {/* 4-Mode Song Audio Selector (Full / Low / Karaoke / Muted) + Volume */}
+        <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Audio Mode
+            </span>
+            <div className="glass-pill inline-flex rounded-xl p-0.5">
+              {SONG_AUDIO_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  id={`btn-audio-mode-${m.id}`}
+                  onClick={() => setAudioMode(m.id)}
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    audioMode === m.id
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:w-52">
+            {audioMode === 'muted' ? (
+              <VolumeX className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-secondary)]" />
+            )}
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              disabled={audioMode === 'muted'}
+              value={songVolume}
+              onChange={(e) => setSongVolume(parseFloat(e.target.value))}
+              aria-label="Song output volume"
+              className="studio-slider flex-1"
+            />
+            <span className="tabular-nums w-8 text-right font-mono text-[11px] text-[var(--text-secondary)]">
+              {audioMode === 'muted'
+                ? '0%'
+                : audioMode === 'low'
+                ? `${Math.round(songVolume * 25)}%`
+                : `${Math.round(songVolume * 100)}%`}
+            </span>
+          </div>
+        </div>
+
+        {/* Brick Guide, Octave Shift (-1 / 0 / +1), A-B Loop & Vocal Filter */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="btn-brick-guide"
+              onClick={() => setBrickGuideOn((v) => !v)}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-[11px] font-semibold transition ${
+                brickGuideOn
+                  ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
+                  : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Soft muted tone following the active target brick"
+            >
+              {brickGuideOn ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+              Brick Guide {brickGuideOn ? 'ON' : 'OFF'}
+            </button>
+
+            <div className="glass-pill inline-flex items-center gap-0.5 rounded-xl p-0.5">
+              {([-1, 0, 1] as const).map((oct) => (
+                <button
+                  key={oct}
+                  type="button"
+                  id={`btn-octave-${oct}`}
+                  onClick={() => setOctaveShift(oct)}
+                  className={`tabular-nums rounded-lg px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                    octaveShift === oct
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {oct === 0 ? '0' : oct > 0 ? '+1 Oct' : '-1 Oct'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={!vocalUrl}
               onClick={handleSetA}
-              className={`tabular-nums inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`tabular-nums inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition disabled:opacity-40 ${
                 loopA !== null
                   ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
                   : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1380,7 +2070,7 @@ export const SongPracticePage: React.FC = () => {
               type="button"
               disabled={!vocalUrl}
               onClick={handleSetB}
-              className={`tabular-nums inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`tabular-nums inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition disabled:opacity-40 ${
                 loopB !== null
                   ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-secondary)] ring-1 ring-[var(--accent-primary)]/50'
                   : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1394,113 +2084,183 @@ export const SongPracticePage: React.FC = () => {
                 onClick={clearLoop}
                 title="Clear A-B loop"
                 aria-label="Clear loop"
-                className="glass-pill inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--brick-miss)]"
+                className="glass-pill inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--brick-miss)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
-          </div>
-        </div>
 
-        {/* Live Stem Mixer + 300-3400Hz Vocal Filter */}
-        <div className="mt-4 grid gap-3 border-t border-[var(--border-subtle)] pt-3.5 sm:grid-cols-2">
-          {/* Original Vocals stem */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setVocalOn((v) => !v)}
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold transition ${
-                  vocalOn ? 'text-[var(--accent-secondary)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {vocalOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                Original Vocals: {vocalOn ? 'ON' : 'OFF'}
-              </button>
-              <span className="tabular-nums font-mono text-xs text-[var(--text-secondary)]">
-                {vocalOn ? `${Math.round(vocalVol * 100)}%` : '0%'}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              disabled={!vocalOn}
-              value={vocalVol}
-              onChange={(e) => setVocalVol(parseFloat(e.target.value))}
-              aria-label="Original vocals volume"
-              className="studio-slider w-full"
-            />
+            <button
+              type="button"
+              onClick={toggleVocalFilter}
+              title="300–3400 Hz bandpass filter for mixed MP3s"
+              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition ${
+                vocalFilterOn
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                  : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Filter className="h-3 w-3" />
+              Vocal Filter
+            </button>
           </div>
-
-          {/* Background Music stem */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setBgOn((v) => !v)}
-                disabled={!bgUrl}
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold transition disabled:opacity-45 ${
-                  bgOn && bgUrl ? 'text-[var(--accent-secondary)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {bgOn && bgUrl ? (
-                  <Volume2 className="h-3.5 w-3.5" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5" />
-                )}
-                Background Music: {bgUrl ? (bgOn ? 'ON' : 'OFF') : 'None'}
-              </button>
-              <span className="tabular-nums font-mono text-xs text-[var(--text-secondary)]">
-                {bgUrl && bgOn ? `${Math.round(bgVol * 100)}%` : '0%'}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              disabled={!bgUrl || !bgOn}
-              value={bgVol}
-              onChange={(e) => setBgVol(parseFloat(e.target.value))}
-              aria-label="Background music volume"
-              className="studio-slider w-full"
-            />
-            {!bgUrl && (
-              <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                Upload a separate Instrumental track (e.g., from vocalremover.org) to mute/control
-                background music.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Vocal Filter toggle (300Hz-3400Hz bandpass for single mixed MP3s) */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <Filter className="h-3.5 w-3.5 text-[var(--accent-secondary)]" />
-            <span>
-              <strong className="text-[var(--text-primary)]">Vocal Filter (300–3400 Hz)</strong> — trims
-              bass &amp; drums for mixed MP3s
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={toggleVocalFilter}
-            className={`inline-flex min-h-[34px] items-center rounded-lg px-3 text-xs font-semibold transition ${
-              vocalFilterOn
-                ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
-                : 'glass-pill text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {vocalFilterOn ? 'Filter ON' : 'Filter OFF'}
-          </button>
         </div>
       </div>
 
-      {/* Record & Instant Playback */}
-      <RecorderControl filePrefix="vocalab-song-take" compact />
+      {/* Post-Take Vocal Scorecard */}
+      {scorecard && (
+        <Scorecard
+          score={scorecard}
+          onReplay={() => {
+            accuracyBufferRef.current.reset(Math.max(1000, durationSec * 1000));
+            accumulatorRef.current.reset();
+            matchStatsRef.current = { hits: 0, total: 0 };
+            setMatchAccuracy(null);
+            setScorecard(null);
+            seekTo(0);
+            void startPlaybackInternal();
+          }}
+          onClose={() => setScorecard(null)}
+        />
+      )}
+
+      {/* My Takes Studio Review & Playback Mixer */}
+      <TakeReviewDrawer
+        songName={vocalFileName}
+        takes={savedTakes}
+        activeTake={activeTake}
+        onSelectTake={handleSelectTake}
+        onDeleteTake={(id) => void handleDeleteTake(id)}
+        hasSongLoaded={Boolean(vocalUrl)}
+        reviewPlaying={reviewPlaying}
+        reviewTimeSec={reviewTimeSec}
+        reviewMixWithSong={reviewMixWithSong}
+        onToggleMixWithSong={setReviewMixWithSong}
+        reviewVoiceVol={reviewVoiceVol}
+        onChangeVoiceVol={setReviewVoiceVol}
+        reviewSongVol={reviewSongVol}
+        onChangeSongVol={setReviewSongVol}
+        studioPolish={studioPolish}
+        onToggleStudioPolish={() => setStudioPolish((v) => !v)}
+        micSyncOffsetMs={micSyncOffsetMs}
+        onChangeMicSyncOffsetMs={handleChangeMicSyncOffsetMs}
+        onToggleReviewPlay={() => void handleToggleReviewPlay()}
+        onSeekReview={(sec) => syncReviewPositions(sec)}
+      />
+
+      {/* Fullscreen Horizontal (Landscape) Cinema Mode */}
+      <CinemaFullscreen
+        open={fullscreenOpen}
+        title={vocalFileName ? vocalFileName.replace(/\.[^/.]+$/, '') : 'Song Studio'}
+        onExit={() => setFullscreenOpen(false)}
+        controls={
+          <>
+            <span className="tabular-nums rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--brick-hit)]">
+              {matchAccuracy !== null ? `${matchAccuracy}%` : '—'}
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+              {SONG_AUDIO_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setAudioMode(m.id)}
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                    audioMode === m.id
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {m.short}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleToggleRecord()}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
+                isRecording
+                  ? 'bg-[var(--brick-miss-soft)] text-[var(--brick-miss)] ring-1 ring-[var(--brick-miss)]/55'
+                  : 'border border-[var(--brick-miss)]/40 bg-[var(--brick-miss-soft)] text-[var(--brick-miss)]'
+              }`}
+              title={isRecording ? 'Stop recording' : 'Record take'}
+            >
+              {isRecording ? (
+                <>
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--brick-miss)]" />
+                  <span className="tabular-nums font-mono">{formatTime(recordElapsedSec)}</span>
+                </>
+              ) : (
+                <>
+                  <Circle className="h-2.5 w-2.5 fill-current" />
+                  Rec
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void togglePlay()}
+              className="btn-studio-primary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
+            >
+              {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+              {SPEED_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setSpeed(opt)}
+                  className={`tabular-nums rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                    speed === opt
+                      ? 'bg-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.toFixed(opt === 0.75 ? 2 : 1)}x
+                </button>
+              ))}
+            </div>
+          </>
+        }
+      >
+        {({ rotated }) => (
+          <>
+            <div className="relative min-h-0 flex-1">
+              <PitchGraph
+                targetBricks={songBricks}
+                referenceCurve={null}
+                referenceTimeMsRef={referenceTimeMsRef}
+                accuracyBufferRef={accuracyBufferRef}
+                windowMs={5200}
+                cinemaMode
+                rotated={rotated}
+                cuePrimary={cueOverlay.primary}
+                cueProgress={cueOverlay.progress}
+                cueSecondary={cueOverlay.secondary}
+              />
+              {countInValue !== null && (
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/60">
+                  <span className="tabular-nums font-display text-8xl font-black text-[var(--accent-primary)]">
+                    {countInValue}
+                  </span>
+                </div>
+              )}
+            </div>
+            {songBricks.length > 0 && durationSec > 0 && (
+              <MelodyMinimap
+                bricks={songBricks}
+                durationMs={durationSec * 1000}
+                currentTimeMsRef={referenceTimeMsRef}
+                accuracyBufferRef={accuracyBufferRef}
+                visibleWindowMs={5200}
+                playheadRatio={0.25}
+                onSeek={(ms) => seekTo(ms / 1000)}
+                rotated={rotated}
+              />
+            )}
+          </>
+        )}
+      </CinemaFullscreen>
     </div>
   );
 };
