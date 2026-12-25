@@ -6,6 +6,10 @@ import {
   getPitchZone,
   getSemitonesFromSa,
   getSwaraFrequency,
+  loadNoteLabelMode,
+  saveNoteLabelMode,
+  semitoneOffsetToWesternNote,
+  type NoteLabelMode,
 } from '../music/swaras';
 import { getReferencePitchAtTime } from '../audio/pitchExtractor';
 import { useApp } from '../context/AppContext';
@@ -53,6 +57,12 @@ const PLAYHEAD_RATIO = 0.72; // In free riyaz, live cursor sits at 72% across wi
 const MAX_TIME_GAP_MS = 120;
 const MAX_SEMITONE_JUMP = 3.5;
 
+const LABEL_MODE_OPTIONS: Array<{ id: NoteLabelMode; label: string }> = [
+  { id: 'both', label: 'Both' },
+  { id: 'abc', label: 'ABC' },
+  { id: 'swara', label: 'Swara' },
+];
+
 export const PitchGraph: React.FC<PitchGraphProps> = ({
   scaleModeOverride,
   targetBlocks,
@@ -70,6 +80,12 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 }) => {
   const { settings, saFreq, pitchHistoryRef, micStatus } = useApp();
   const [zoomSemitones, setZoomSemitones] = React.useState(defaultZoomSemitones);
+  const [labelMode, setLabelMode] = React.useState<NoteLabelMode>(() => loadNoteLabelMode());
+
+  const handleLabelModeChange = (mode: NoteLabelMode) => {
+    setLabelMode(mode);
+    saveNoteLabelMode(mode);
+  };
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -87,6 +103,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   // Latest props captured in refs so rAF loop never restarts unnecessarily
   const propsRef = useRef({
     saFreq,
+    rootSaMidi: settings.rootSaMidi,
+    labelMode,
     tuningSystem: settings.tuningSystem as TuningSystem,
     scaleMode: (scaleModeOverride ?? settings.scaleMode) as ScaleMode,
     zoomSemitones,
@@ -103,6 +121,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
   propsRef.current = {
     saFreq,
+    rootSaMidi: settings.rootSaMidi,
+    labelMode,
     tuningSystem: settings.tuningSystem,
     scaleMode: scaleModeOverride ?? settings.scaleMode,
     zoomSemitones,
@@ -152,7 +172,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       const history = pitchHistoryRef.current;
       const spanSemi = Math.max(8, Math.min(30, p.zoomSemitones));
       const pxPerSemitone = height / spanSemi;
-      const labelGutter = 38;
+      const labelGutter =
+        p.labelMode === 'both' ? 60 : p.labelMode === 'abc' ? 42 : 32;
       const plotW = Math.max(100, width - labelGutter);
       const isLessonMode = Boolean(p.targetBlocks && p.targetBlocks.length > 0 && p.lessonTimeMs !== null);
       const isSongMode = Boolean(p.referenceCurve && p.referenceCurve.length > 0 && p.referenceTimeMsRef);
@@ -209,10 +230,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Draw horizontal grid lines and adaptive non-overlapping swara labels
+      // Draw horizontal grid lines and adaptive non-overlapping swara / Western note labels
       const gridLines = getGridSwaraLines(minSemi, maxSemi, p.saFreq, p.tuningSystem, p.scaleMode);
       const labelDensity =
-        pxPerSemitone >= 18 ? 'all12' : pxPerSemitone >= 12 ? 'shuddha' : 'anchors';
+        pxPerSemitone >= 18 ? 'all12' : pxPerSemitone >= 11 ? 'shuddha' : 'anchors';
 
       ctx.textBaseline = 'middle';
 
@@ -247,7 +268,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Draw swara label only if vertical spacing prevents overlap
+        // Draw label only if vertical spacing prevents overlap
         const shouldDrawLabel =
           labelDensity === 'all12'
             ? true
@@ -258,27 +279,69 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         if (!shouldDrawLabel) continue;
         if (y < 10 || y > height - 10) continue;
 
-        const labelX = labelGutter * 0.5;
-        ctx.fillStyle = line.isAnchor
+        const westernNote = semitoneOffsetToWesternNote(p.rootSaMidi, line.absoluteSemitone);
+        const primaryFill = line.isAnchor
           ? '#fbbf24'
           : line.isShuddha
-          ? 'rgba(226, 232, 240, 0.82)'
-          : 'rgba(148, 163, 184, 0.52)';
-        ctx.textAlign = 'center';
-        ctx.font = line.isAnchor
-          ? '700 11px "Plus Jakarta Sans", "Inter", sans-serif'
-          : '500 11px "Inter", sans-serif';
-        ctx.fillText(line.short, labelX, y);
+          ? 'rgba(226, 232, 240, 0.88)'
+          : 'rgba(148, 163, 184, 0.56)';
+        const secondaryFill = line.isAnchor
+          ? 'rgba(251, 191, 36, 0.78)'
+          : line.isShuddha
+          ? 'rgba(148, 163, 184, 0.74)'
+          : 'rgba(100, 116, 139, 0.58)';
 
-        // Crisp octave dot above/below swara label without colliding
-        if (line.octave >= 1) {
-          ctx.beginPath();
-          ctx.arc(labelX, y - 8, 1.3, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (line.octave <= -1) {
-          ctx.beginPath();
-          ctx.arc(labelX, y + 8, 1.3, 0, Math.PI * 2);
-          ctx.fill();
+        if (p.labelMode === 'both') {
+          // Swara + crisp octave dot on left, sharp Western note right-aligned beside it
+          const swaraX = 12;
+          ctx.fillStyle = primaryFill;
+          ctx.textAlign = 'center';
+          ctx.font = line.isAnchor
+            ? '700 11px "Plus Jakarta Sans", "Inter", sans-serif'
+            : '600 10.5px "Inter", sans-serif';
+          ctx.fillText(line.short, swaraX, y);
+
+          if (line.octave >= 1) {
+            ctx.beginPath();
+            ctx.arc(swaraX, y - 7.5, 1.25, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (line.octave <= -1) {
+            ctx.beginPath();
+            ctx.arc(swaraX, y + 7.5, 1.25, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.fillStyle = secondaryFill;
+          ctx.textAlign = 'right';
+          ctx.font = line.isAnchor
+            ? '600 9.5px "JetBrains Mono", ui-monospace, monospace'
+            : '500 9px "JetBrains Mono", ui-monospace, monospace';
+          ctx.fillText(westernNote, labelGutter - 5, y + 0.25);
+        } else if (p.labelMode === 'abc') {
+          ctx.fillStyle = primaryFill;
+          ctx.textAlign = 'center';
+          ctx.font = line.isAnchor
+            ? '700 10.5px "JetBrains Mono", ui-monospace, monospace'
+            : '500 10px "JetBrains Mono", ui-monospace, monospace';
+          ctx.fillText(westernNote, labelGutter * 0.5, y);
+        } else {
+          const labelX = labelGutter * 0.5;
+          ctx.fillStyle = primaryFill;
+          ctx.textAlign = 'center';
+          ctx.font = line.isAnchor
+            ? '700 11px "Plus Jakarta Sans", "Inter", sans-serif'
+            : '500 11px "Inter", sans-serif';
+          ctx.fillText(line.short, labelX, y);
+
+          if (line.octave >= 1) {
+            ctx.beginPath();
+            ctx.arc(labelX, y - 8, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (line.octave <= -1) {
+            ctx.beginPath();
+            ctx.arc(labelX, y + 8, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
 
@@ -564,23 +627,40 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           }
         } else if (isActiveSample && latest.nearestSwara && latest.frequency !== null) {
           const sw = latest.nearestSwara;
+          const westernNote = semitoneOffsetToWesternNote(p.rootSaMidi, sw.absoluteSemitone);
           const cents = Math.round(sw.centsOffset);
           const zone = getPitchZone(Math.abs(cents));
 
           if (hudSwaraRef.current) {
-            hudSwaraRef.current.textContent = sw.short;
+            if (p.labelMode === 'abc') {
+              hudSwaraRef.current.textContent = westernNote;
+              hudSwaraRef.current.style.fontSize = '1.05rem';
+              hudSwaraRef.current.style.fontFamily = '"JetBrains Mono", ui-monospace, monospace';
+            } else {
+              hudSwaraRef.current.textContent = sw.short;
+              hudSwaraRef.current.style.fontSize = '1.5rem';
+              hudSwaraRef.current.style.fontFamily = '';
+            }
             hudSwaraRef.current.style.color = zone.color;
           }
           if (hudOctaveDotTopRef.current) {
-            hudOctaveDotTopRef.current.style.opacity = sw.octave >= 1 ? '1' : '0';
+            hudOctaveDotTopRef.current.style.opacity =
+              p.labelMode !== 'abc' && sw.octave >= 1 ? '1' : '0';
             hudOctaveDotTopRef.current.style.backgroundColor = zone.color;
           }
           if (hudOctaveDotBottomRef.current) {
-            hudOctaveDotBottomRef.current.style.opacity = sw.octave <= -1 ? '1' : '0';
+            hudOctaveDotBottomRef.current.style.opacity =
+              p.labelMode !== 'abc' && sw.octave <= -1 ? '1' : '0';
             hudOctaveDotBottomRef.current.style.backgroundColor = zone.color;
           }
           if (hudNameRef.current) {
-            hudNameRef.current.textContent = `${sw.name} · ${sw.octaveLabel}`;
+            if (p.labelMode === 'both') {
+              hudNameRef.current.textContent = `${westernNote} · ${sw.name} · ${sw.octaveLabel}`;
+            } else if (p.labelMode === 'abc') {
+              hudNameRef.current.textContent = `${westernNote} · ${sw.octaveLabel}`;
+            } else {
+              hudNameRef.current.textContent = `${sw.name} · ${sw.octaveLabel}`;
+            }
           }
           if (hudFreqRef.current) {
             hudFreqRef.current.textContent = `${latest.frequency.toFixed(1)} Hz`;
@@ -603,6 +683,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         } else {
           if (hudSwaraRef.current) {
             hudSwaraRef.current.textContent = '—';
+            hudSwaraRef.current.style.fontSize = '1.5rem';
+            hudSwaraRef.current.style.fontFamily = '';
             hudSwaraRef.current.style.color = '#64748b';
           }
           if (hudOctaveDotTopRef.current) hudOctaveDotTopRef.current.style.opacity = '0';
@@ -646,10 +728,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   return (
     <div className="studio-card relative overflow-hidden rounded-2xl">
       {showHud && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0e131b]/90 px-4 py-2.5">
-          {/* Active Swara + Octave Indicator */}
-          <div className="flex items-center gap-3">
-            <div className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-white/[0.07]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06] bg-[#0e131b]/90 px-4 py-2.5">
+          {/* Active Swara / Western Note + Octave Indicator */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-white/[0.07]">
               <span
                 ref={hudOctaveDotTopRef}
                 className="absolute top-1.5 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full opacity-0 transition-opacity"
@@ -685,29 +767,54 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             </div>
           </div>
 
-          {/* Cents Deviation Meter (Flat ← 0 → Sharp) */}
-          <div className="flex w-full items-center gap-2.5 sm:w-52">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-              Flat
-            </span>
-            <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800/90 ring-1 ring-white/[0.06]">
-              {/* Sweet spot ±15¢ band */}
-              <div className="absolute inset-y-0 left-[36.2%] right-[36.2%] bg-emerald-500/20" />
-              {/* Center zero tick */}
-              <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/40" />
-              {/* Live indicator needle */}
-              <div
-                ref={hudNeedleRef}
-                className="absolute top-1/2 h-3.5 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-500 opacity-45 shadow transition-[left] duration-75"
-                style={{ left: '50%' }}
-              />
-            </div>
-            <span
-              ref={hudCentsRef}
-              className="w-10 text-right font-mono text-xs font-semibold text-slate-500"
+          {/* Right side: Label Mode Toggle + Cents Deviation Meter */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2.5 sm:w-auto sm:justify-end">
+            <div
+              className="inline-flex shrink-0 rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.08]"
+              role="group"
+              aria-label="Note label format"
             >
-              0¢
-            </span>
+              {LABEL_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  id={`btn-label-mode-${opt.id}`}
+                  onClick={() => handleLabelModeChange(opt.id)}
+                  className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
+                    labelMode === opt.id
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Cents Deviation Meter (Flat ← 0 → Sharp) */}
+            <div className="flex min-w-[160px] flex-1 items-center gap-2 sm:w-44 sm:flex-none">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                Flat
+              </span>
+              <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800/90 ring-1 ring-white/[0.06]">
+                {/* Sweet spot ±15¢ band */}
+                <div className="absolute inset-y-0 left-[36.2%] right-[36.2%] bg-emerald-500/20" />
+                {/* Center zero tick */}
+                <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/40" />
+                {/* Live indicator needle */}
+                <div
+                  ref={hudNeedleRef}
+                  className="absolute top-1/2 h-3.5 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-500 opacity-45 shadow transition-[left] duration-75"
+                  style={{ left: '50%' }}
+                />
+              </div>
+              <span
+                ref={hudCentsRef}
+                className="w-10 text-right font-mono text-xs font-semibold text-slate-500"
+              >
+                0¢
+              </span>
+            </div>
           </div>
         </div>
       )}

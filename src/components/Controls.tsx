@@ -117,24 +117,29 @@ export const Controls: React.FC = () => {
 
         {/* Tanpura Pattern & Volume */}
         <div className="mt-4 flex flex-col gap-3 border-t border-white/[0.06] pt-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-slate-400">Drone Tuning</span>
-            <div className="inline-flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.07]">
-              {(['sa-pa-sa', 'sa-ma-sa'] as const).map((pattern) => (
-                <button
-                  key={pattern}
-                  type="button"
-                  onClick={() => updateSettings({ tanpuraPattern: pattern })}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                    settings.tanpuraPattern === pattern
-                      ? 'bg-amber-500/20 text-amber-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {pattern === 'sa-pa-sa' ? 'Sa–Pa–Sa' : 'Sa–Ma–Sa'}
-                </button>
-              ))}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-slate-400">Drone Tuning</span>
+              <div className="inline-flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.07]">
+                {(['sa-pa-sa', 'sa-ma-sa'] as const).map((pattern) => (
+                  <button
+                    key={pattern}
+                    type="button"
+                    onClick={() => updateSettings({ tanpuraPattern: pattern })}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      settings.tanpuraPattern === pattern
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {pattern === 'sa-pa-sa' ? 'Sa–Pa–Sa' : 'Sa–Ma–Sa'}
+                  </button>
+                ))}
+              </div>
             </div>
+            <p className="text-[10.5px] leading-snug text-slate-500">
+              Steady anchor drone (root + 5th or 4th — not the full scale)
+            </p>
           </div>
 
           <div className="flex items-center gap-3">

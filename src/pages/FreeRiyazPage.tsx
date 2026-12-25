@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { PitchGraph } from '../components/PitchGraph';
 import { Controls } from '../components/Controls';
+import { HarmoniumStrip } from '../components/HarmoniumStrip';
 import { MicStatusBanner } from '../components/MicStatusBanner';
 import { RecorderControl } from '../components/RecorderControl';
 import { StabilityPanel } from '../components/StabilityPanel';
@@ -49,6 +50,8 @@ export const FreeRiyazPage: React.FC = () => {
       <PitchGraph blindMode={blindMode} />
 
       <Controls />
+
+      <HarmoniumStrip />
 
       <TalaBar />
 

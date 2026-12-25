@@ -56,6 +56,67 @@ export function frequencyToMidi(frequency: number): number {
   return 69 + 12 * Math.log2(frequency / 440);
 }
 
+/**
+ * Returns sharp-based Western scientific pitch notation (e.g., A2, C#3, A3, C4)
+ * for an integer semitone offset relative to the active root Sa MIDI note.
+ */
+export function semitoneOffsetToWesternNote(
+  rootSaMidi: number,
+  semitoneOffsetFromSa: number
+): string {
+  return midiToNoteName(rootSaMidi + Math.round(semitoneOffsetFromSa));
+}
+
+export interface MidiSwaraInfo {
+  midi: number;
+  semitone: number; // 0..11 relative to Sa
+  octave: number; // -2..+2 relative to Sa (Mandra=-1, Madhya=0, Taar=+1)
+  short: string; // S, r, R, g, G, m, M, P, d, D, n, N
+  name: string;
+  isShuddha: boolean;
+  isAnchor: boolean;
+  westernNote: string; // e.g., C#3, A3, C4
+}
+
+export function getSwaraForMidi(midi: number, rootSaMidi: number): MidiSwaraInfo {
+  const diff = midi - rootSaMidi;
+  const semitone = ((diff % 12) + 12) % 12;
+  const octave = Math.floor(diff / 12);
+  const def = SWARAS[semitone];
+  return {
+    midi,
+    semitone,
+    octave,
+    short: def.short,
+    name: def.name,
+    isShuddha: def.isShuddha,
+    isAnchor: def.isAnchor,
+    westernNote: midiToNoteName(midi),
+  };
+}
+
+export type NoteLabelMode = 'both' | 'abc' | 'swara';
+
+const NOTE_LABEL_MODE_KEY = 'swarriyaz_note_label_mode_v1';
+
+export function loadNoteLabelMode(): NoteLabelMode {
+  try {
+    const raw = window.localStorage.getItem(NOTE_LABEL_MODE_KEY);
+    if (raw === 'both' || raw === 'abc' || raw === 'swara') return raw;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'both';
+}
+
+export function saveNoteLabelMode(mode: NoteLabelMode): void {
+  try {
+    window.localStorage.setItem(NOTE_LABEL_MODE_KEY, mode);
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
 export const ALL_SA_OPTIONS: NotePreset[] = Array.from(
   { length: MAX_SA_MIDI - MIN_SA_MIDI + 1 },
   (_, idx) => {
