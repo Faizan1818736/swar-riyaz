@@ -1,120 +1,312 @@
-import React, { useState } from 'react';
-import { ChevronRight, Music2, Trophy, Clock } from 'lucide-react';
-import { LESSONS } from '../music/lessons';
-import { SWARAS } from '../music/swaras';
-import type { LessonDefinition } from '../types';
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Play,
+  AlertCircle,
+  Trophy,
+} from 'lucide-react';
+import {
+  COURSE_CHAPTERS,
+  COURSE_LESSONS,
+  getLessonsByChapter,
+  loadCompletedLessons,
+  saveCompletedLessons,
+  type CourseLesson,
+} from '../data/lessons';
+import { getSwaraForMidi, loadNoteLabelMode } from '../music/swaras';
 import { useApp } from '../context/AppContext';
 import { LessonPlayer } from '../components/LessonPlayer';
 import { SwaraGlyph } from '../components/SwaraGlyph';
 
 export const LessonsPage: React.FC = () => {
-  const { lessonBestScores } = useApp();
-  const [selectedLesson, setSelectedLesson] = useState<LessonDefinition | null>(null);
+  const { settings } = useApp();
+  const [completedIds, setCompletedIds] = useState<Set<string>>(() => loadCompletedLessons());
+  const [selectedLesson, setSelectedLesson] = useState<CourseLesson | null>(null);
+
+  const labelMode = loadNoteLabelMode();
+
+  // Determine the next unfinished lesson for the top "Continue" highlight
+  const continueLesson = useMemo(
+    () => COURSE_LESSONS.find((l) => !completedIds.has(l.id)) ?? null,
+    [completedIds]
+  );
+
+  // Default-open the chapter containing the next unfinished lesson (or Chapter 1)
+  const [openChapters, setOpenChapters] = useState<Set<number>>(() => {
+    const firstUnfinished = COURSE_LESSONS.find((l) => !loadCompletedLessons().has(l.id));
+    return new Set([firstUnfinished?.chapter ?? 1]);
+  });
+
+  const handleCompleteLesson = (lessonId: string) => {
+    setCompletedIds((prev) => {
+      if (prev.has(lessonId)) return prev;
+      const next = new Set(prev);
+      next.add(lessonId);
+      saveCompletedLessons(next);
+      return next;
+    });
+  };
+
+  const toggleChapter = (chapterId: number) => {
+    setOpenChapters((prev) => {
+      const next = new Set(prev);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+  };
 
   if (selectedLesson) {
+    const currentIndex = COURSE_LESSONS.findIndex((l) => l.id === selectedLesson.id);
+    const nextLesson =
+      currentIndex >= 0 && currentIndex < COURSE_LESSONS.length - 1
+        ? COURSE_LESSONS[currentIndex + 1]
+        : null;
+
     return (
       <LessonPlayer
         lesson={selectedLesson}
+        nextLesson={nextLesson}
+        isAlreadyCompleted={completedIds.has(selectedLesson.id)}
+        onComplete={handleCompleteLesson}
+        onSelectLesson={(lesson) => {
+          setSelectedLesson(lesson);
+          setOpenChapters((prev) => new Set(prev).add(lesson.chapter));
+        }}
         onBack={() => setSelectedLesson(null)}
       />
     );
   }
 
+  const totalCount = COURSE_LESSONS.length;
+  const doneCount = COURSE_LESSONS.filter((l) => completedIds.has(l.id)).length;
+  const overallPct = Math.round((doneCount / totalCount) * 100);
+
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="font-display text-xl font-bold tracking-tight text-slate-100 sm:text-2xl">
-          Guided Lessons
-        </h1>
-        <p className="mt-0.5 text-xs text-slate-400">
-          Structured Hindustani vocal exercises with scrolling target notes, harmonium guide, and
-          instant accuracy scoring.
-        </p>
+      {/* Page Title & Overall Course Progress */}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="font-display text-xl font-bold tracking-tight text-slate-100 sm:text-2xl">
+            Vocal Course
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-400">
+            6 chapters · 20 interactive hold-and-lock lessons dynamically tuned to your Sa.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-slate-900/80 px-3 py-1.5 text-xs">
+          <Trophy className="h-3.5 w-3.5 text-amber-400" />
+          <span className="font-mono font-semibold text-slate-100">
+            {doneCount} / {totalCount}
+          </span>
+          <span className="text-slate-400">done</span>
+        </div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        {LESSONS.map((lesson, idx) => {
-          const best = lessonBestScores[lesson.id];
-          const totalBeats = lesson.notes.reduce((sum, n) => sum + n.beats, 0);
-          const estSeconds = Math.round(((totalBeats + 4) * 60) / lesson.defaultBpm);
+      {/* Overall progress bar */}
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/80">
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-300"
+          style={{ width: `${overallPct}%` }}
+        />
+      </div>
 
-          const diffBadge =
-            lesson.difficulty === 'Beginner'
-              ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/25'
-              : lesson.difficulty === 'Intermediate'
-              ? 'bg-amber-500/15 text-amber-300 ring-amber-500/25'
-              : 'bg-rose-500/15 text-rose-300 ring-rose-500/25';
+      {/* Highlighted Next Unfinished Lesson: Continue Card */}
+      {continueLesson ? (
+        <button
+          type="button"
+          id="btn-continue-lesson"
+          onClick={() => {
+            setSelectedLesson(continueLesson);
+            setOpenChapters((prev) => new Set(prev).add(continueLesson.chapter));
+          }}
+          className="studio-card group flex flex-col gap-3 rounded-2xl border-amber-500/35 bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-transparent p-4 text-left transition hover:border-amber-400/60 active:scale-[0.99] sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Continue · Chapter {continueLesson.chapter} · Lesson {continueLesson.number}
+            </span>
+            <h2 className="mt-1 font-display text-lg font-bold text-slate-100 group-hover:text-amber-200">
+              {continueLesson.title}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-300/90">{continueLesson.goalText}</p>
+          </div>
+          <span className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-slate-950 shadow-lg shadow-amber-500/20 transition group-hover:bg-amber-400">
+            <Play className="h-3.5 w-3.5 fill-current" />
+            Continue
+          </span>
+        </button>
+      ) : (
+        <div className="studio-card flex items-center gap-3 rounded-2xl border-emerald-500/35 bg-emerald-500/10 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+            <Trophy className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-base font-bold text-emerald-200">
+              All 20 Lessons Completed!
+            </h2>
+            <p className="text-xs text-emerald-100/80">
+              Amazing consistency. Pick any chapter below to polish your pitch or revisit drills.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* 6 Collapsible Chapter Cards (all clickable anytime) */}
+      <div className="flex flex-col gap-3">
+        {COURSE_CHAPTERS.map((chapter) => {
+          const lessons = getLessonsByChapter(chapter.id);
+          const chapterDone = lessons.filter((l) => completedIds.has(l.id)).length;
+          const chapterPct = Math.round((chapterDone / lessons.length) * 100);
+          const isOpen = openChapters.has(chapter.id);
+          const isCompleteChapter = chapterDone === lessons.length;
 
           return (
-            <button
-              key={lesson.id}
-              type="button"
-              onClick={() => setSelectedLesson(lesson)}
-              className="studio-card group flex flex-col justify-between gap-3 rounded-2xl p-4 text-left transition hover:border-amber-500/35 hover:bg-slate-800/40 active:scale-[0.99]"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 font-display text-sm font-bold text-amber-300 ring-1 ring-amber-500/25">
-                    {idx + 1}
+            <div key={chapter.id} className="studio-card overflow-hidden rounded-2xl">
+              {/* Chapter Header (always clickable) */}
+              <button
+                type="button"
+                onClick={() => toggleChapter(chapter.id)}
+                aria-expanded={isOpen}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-white/[0.02]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-sm font-bold text-slate-100 sm:text-base">
+                      {chapter.title}
+                    </h2>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ring-1 ${
+                        isCompleteChapter
+                          ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
+                          : 'bg-slate-900 text-slate-300 ring-white/[0.08]'
+                      }`}
+                    >
+                      {chapterDone} / {lessons.length} done
+                    </span>
                   </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-base font-bold text-slate-100 group-hover:text-amber-200">
-                        {lesson.title}
-                      </h2>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${diffBadge}`}
-                      >
-                        {lesson.difficulty}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs font-medium text-amber-400/90">
-                      {lesson.subtitle}
-                    </p>
+                  <p className="mt-0.5 text-xs text-slate-400">{chapter.subtitle}</p>
+                  <div className="mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-slate-800/90">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${
+                        isCompleteChapter ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
+                      style={{ width: `${chapterPct}%` }}
+                    />
                   </div>
                 </div>
-                <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-amber-300" />
-              </div>
-
-              <p className="text-xs leading-relaxed text-slate-400">{lesson.description}</p>
-
-              {/* Preview swara chips */}
-              <div className="flex items-center gap-1 overflow-hidden">
-                {lesson.notes.slice(0, 8).map((n, i) => (
-                  <span
-                    key={`${lesson.id}-${i}`}
-                    className="flex h-6 min-w-[24px] items-center justify-center rounded-md bg-slate-900/90 px-1.5 text-[11px] font-semibold text-slate-300 ring-1 ring-white/[0.06]"
-                  >
-                    <SwaraGlyph short={SWARAS[n.semitone].short} octave={n.octave} />
-                  </span>
-                ))}
-                {lesson.notes.length > 8 && (
-                  <span className="pl-1 text-[10px] text-slate-500">
-                    +{lesson.notes.length - 8}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-400">
-                <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1">
-                    <Music2 className="h-3.5 w-3.5 text-slate-500" />
-                    {lesson.defaultBpm} BPM
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-slate-500" />~{estSeconds}s
-                  </span>
-                </div>
-                {best !== undefined ? (
-                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-400">
-                    <Trophy className="h-3 w-3" />
-                    Best {best}%
-                  </span>
+                {isOpen ? (
+                  <ChevronUp className="h-4.5 w-4.5 shrink-0 text-slate-400" />
                 ) : (
-                  <span className="text-slate-500">Not tried yet</span>
+                  <ChevronDown className="h-4.5 w-4.5 shrink-0 text-slate-400" />
                 )}
-              </div>
-            </button>
+              </button>
+
+              {/* Expanded Lessons List */}
+              {isOpen && (
+                <div className="border-t border-white/[0.06] bg-[#0b0f16]/60 p-3">
+                  {chapter.note && (
+                    <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span>{chapter.note}</span>
+                    </div>
+                  )}
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {lessons.map((lesson) => {
+                      const isDone = completedIds.has(lesson.id);
+                      const isNext = continueLesson?.id === lesson.id;
+                      const totalSec = Math.round(
+                        lesson.steps.reduce((acc, s) => acc + s.holdSec, 0)
+                      );
+
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => setSelectedLesson(lesson)}
+                          className={`group flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 text-left transition active:scale-[0.99] ${
+                            isNext
+                              ? 'border-amber-500/45 bg-amber-500/10 hover:bg-amber-500/15'
+                              : isDone
+                              ? 'border-emerald-500/25 bg-emerald-500/[0.06] hover:border-emerald-500/40'
+                              : 'border-white/[0.07] bg-slate-900/75 hover:border-amber-500/35 hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5">
+                              <span
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold ${
+                                  isDone
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : isNext
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {isDone ? (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                ) : (
+                                  lesson.number
+                                )}
+                              </span>
+                              <div>
+                                <h3 className="font-display text-sm font-bold text-slate-100 group-hover:text-amber-200">
+                                  {lesson.title}
+                                </h3>
+                                <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                                  {lesson.goalText}
+                                </p>
+                              </div>
+                            </div>
+                            <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-amber-300" />
+                          </div>
+
+                          {/* Preview pills */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1 overflow-hidden">
+                              {lesson.steps.slice(0, 6).map((st, idx) => {
+                                const info = getSwaraForMidi(
+                                  settings.rootSaMidi + st.semitoneOffset,
+                                  settings.rootSaMidi
+                                );
+                                return (
+                                  <span
+                                    key={`${lesson.id}-p-${idx}`}
+                                    className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-slate-950/70 px-1.5 text-[10px] font-semibold text-slate-300 ring-1 ring-white/[0.06]"
+                                  >
+                                    {labelMode !== 'abc' && (
+                                      <SwaraGlyph short={info.short} octave={info.octave} />
+                                    )}
+                                    {labelMode === 'abc' && (
+                                      <span className="font-mono">{info.westernNote}</span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                              {lesson.steps.length > 6 && (
+                                <span className="pl-0.5 text-[10px] text-slate-500">
+                                  +{lesson.steps.length - 6}
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                              {lesson.steps.length} notes · ~{totalSec}s
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           );
         })}
       </div>
