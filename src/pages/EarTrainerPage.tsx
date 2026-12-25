@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 
 export const EarTrainerPage: React.FC = () => {
   const { settings, updateSettings } = useApp();
+  const classical = settings.showClassicalTerms;
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -13,28 +14,30 @@ export const EarTrainerPage: React.FC = () => {
             Ear Training
           </h1>
           <p className="mt-0.5 text-xs text-slate-400">
-            Identify &amp; sing back random swaras by ear over your live tanpura drone.
+            {classical
+              ? 'Identify & sing back random swaras by ear over your live tanpura drone.'
+              : 'Identify & sing back random notes by ear over your live background drone.'}
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.08]">
+        <div className="inline-flex rounded-lg bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]">
           <button
             type="button"
             onClick={() => updateSettings({ scaleMode: 'shuddha' })}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
               settings.scaleMode === 'shuddha'
-                ? 'bg-amber-500/20 text-amber-300'
+                ? 'bg-[#38BDF8] text-[#05080F]'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Shuddha (7)
+            {classical ? 'Shuddha (7)' : 'Major (7)'}
           </button>
           <button
             type="button"
             onClick={() => updateSettings({ scaleMode: 'all12' })}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
               settings.scaleMode === 'all12'
-                ? 'bg-amber-500/20 text-amber-300'
+                ? 'bg-[#38BDF8] text-[#05080F]'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >

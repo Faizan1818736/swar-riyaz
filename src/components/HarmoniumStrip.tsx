@@ -8,8 +8,18 @@ import {
   SHUDDHA_SEMITONES,
   type MidiSwaraInfo,
 } from '../music/swaras';
-import { harmoniumSynth } from '../services/harmoniumSynth';
+import {
+  harmoniumSynth,
+  loadHarmoniumTone,
+  type HarmoniumTone,
+} from '../services/harmoniumSynth';
 import { SwaraGlyph } from './SwaraGlyph';
+
+const TONE_OPTIONS: Array<{ id: HarmoniumTone; label: string }> = [
+  { id: 'warm', label: 'Warm' },
+  { id: 'deep', label: 'Deep' },
+  { id: 'bright', label: 'Bright' },
+];
 
 const WHITE_KEY_WIDTH = 42; // Comfortable mobile tap width (~38-42px)
 const BLACK_KEY_WIDTH = 26;
@@ -28,10 +38,17 @@ interface PianoKey extends MidiSwaraInfo {
 
 export const HarmoniumStrip: React.FC = () => {
   const { settings, saFreq } = useApp();
+  const classical = settings.showClassicalTerms;
   const [expanded, setExpanded] = useState(true);
   const [holdMode, setHoldMode] = useState(false);
+  const [tone, setTone] = useState<HarmoniumTone>(() => loadHarmoniumTone());
   const [activeMidis, setActiveMidis] = useState<number[]>([]);
   const [playingSargam, setPlayingSargam] = useState(false);
+
+  const handleToneChange = (nextTone: HarmoniumTone) => {
+    setTone(nextTone);
+    harmoniumSynth.setTone(nextTone);
+  };
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const saKeyRef = useRef<HTMLButtonElement | null>(null);
@@ -257,11 +274,11 @@ export const HarmoniumStrip: React.FC = () => {
           className="flex items-center gap-2 text-left"
           aria-expanded={expanded}
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
             <Piano className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-200">
               Harmonium Strip
               {expanded ? (
                 <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
@@ -269,21 +286,44 @@ export const HarmoniumStrip: React.FC = () => {
                 <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
               )}
             </h2>
-            <p className="font-mono text-[11px] text-slate-500">
-              Sa = {midiToNoteName(settings.rootSaMidi)} · 3 octaves offline
+            <p className="font-mono text-[11px] text-slate-400">
+              {classical ? 'Sa' : 'Key'} = {midiToNoteName(settings.rootSaMidi)} · 3 octaves offline
             </p>
           </div>
         </button>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Tone Selector: Warm | Deep | Bright */}
+          <div
+            className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]"
+            role="group"
+            aria-label="Harmonium tone"
+          >
+            {TONE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                id={`btn-harmonium-tone-${opt.id}`}
+                onClick={() => handleToneChange(opt.id)}
+                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  tone === opt.id
+                    ? 'bg-[#38BDF8] text-[#05080F]'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             id="btn-harmonium-hold"
             onClick={handleToggleHold}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition active:scale-[0.97] ${
               holdMode
-                ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45'
-                : 'bg-slate-800/80 text-slate-400 ring-1 ring-white/[0.08] hover:text-slate-200'
+                ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
+                : 'bg-[#0D1524] text-slate-400 ring-1 ring-[#1C2B45] hover:text-slate-100'
             }`}
             title="Sustain a tapped note hands-free"
           >
@@ -297,19 +337,19 @@ export const HarmoniumStrip: React.FC = () => {
             onClick={handlePlaySargam}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition active:scale-[0.97] ${
               playingSargam
-                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                ? 'bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/40'
+                : 'bg-[#38BDF8] text-[#05080F] hover:bg-[#7DD3FC]'
             }`}
           >
             <Play className="h-3 w-3 fill-current" />
-            Play Sargam
+            {classical ? 'Play Sargam' : 'Play Scale'}
           </button>
 
           <button
             type="button"
             id="btn-harmonium-stop"
             onClick={stopEverything}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-800/90 px-2.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 hover:text-rose-200 active:scale-[0.97]"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-2.5 text-xs font-semibold text-slate-300 transition hover:border-[#38BDF8]/40 hover:text-[#F87171] active:scale-[0.97]"
             title="Stop all harmonium notes"
           >
             <Square className="h-3 w-3 fill-current" />
@@ -320,7 +360,7 @@ export const HarmoniumStrip: React.FC = () => {
 
       {/* Scrollable 3-Octave Piano Strip */}
       {expanded && (
-        <div className="border-t border-white/[0.06] bg-[#0a0e14]/90 px-3 pb-3 pt-2.5">
+        <div className="border-t border-[#1C2B45] bg-[#05080F] px-3 pb-3 pt-2.5">
           <div
             ref={scrollRef}
             className="relative overflow-x-auto pb-1.5 touch-pan-x select-none"
@@ -338,11 +378,11 @@ export const HarmoniumStrip: React.FC = () => {
 
                 let bgClass = 'bg-slate-100 text-slate-800 hover:bg-white';
                 if (isActive) {
-                  bgClass = 'bg-emerald-400 text-slate-950 shadow-[inset_0_0_0_2px_#047857]';
+                  bgClass = 'bg-[#34D399] text-[#05080F] shadow-[inset_0_0_0_2px_#059669]';
                 } else if (isSa) {
-                  bgClass = 'bg-amber-200 text-amber-950 hover:bg-amber-100';
+                  bgClass = 'bg-[#BAE6FD] text-[#05080F] hover:bg-[#E0F2FE]';
                 } else if (isPa) {
-                  bgClass = 'bg-amber-50 text-slate-900 hover:bg-white';
+                  bgClass = 'bg-[#E0F2FE] text-slate-900 hover:bg-white';
                 }
 
                 return (
@@ -359,24 +399,24 @@ export const HarmoniumStrip: React.FC = () => {
                       left: `${key.leftPx}px`,
                       width: `${WHITE_KEY_WIDTH - 2}px`,
                     }}
-                    className={`absolute top-0 flex h-[130px] flex-col items-center justify-end gap-1 rounded-b-lg border border-slate-900/60 pb-2 transition-colors ${bgClass}`}
+                    className={`absolute top-0 flex h-[130px] flex-col items-center justify-end gap-1 rounded-b-lg border border-[#05080F]/70 pb-2 transition-colors ${bgClass}`}
                   >
                     <SwaraGlyph
                       short={key.short}
                       octave={key.octave}
                       className={`font-display text-xs font-bold ${
                         isActive
-                          ? 'text-slate-950'
+                          ? 'text-[#05080F]'
                           : isSa
-                          ? 'text-amber-900'
+                          ? 'text-sky-900'
                           : isPa
-                          ? 'text-amber-700'
+                          ? 'text-sky-700'
                           : 'text-slate-800'
                       }`}
                     />
                     <span
                       className={`font-mono text-[9px] font-semibold leading-none ${
-                        isActive ? 'text-slate-900' : 'text-slate-500'
+                        isActive ? 'text-[#05080F]' : 'text-slate-500'
                       }`}
                     >
                       {key.westernNote}
@@ -393,15 +433,15 @@ export const HarmoniumStrip: React.FC = () => {
                 const isPa = key.semitone === 7;
 
                 let bgClass =
-                  'bg-gradient-to-b from-slate-800 to-slate-950 text-slate-200 border-slate-950 hover:from-slate-700 hover:to-slate-900';
+                  'bg-gradient-to-b from-[#162238] to-[#05080F] text-slate-200 border-[#05080F] hover:from-[#1E2F4D] hover:to-[#0A101D]';
                 if (isActive) {
-                  bgClass = 'bg-emerald-500 text-slate-950 border-emerald-700';
+                  bgClass = 'bg-[#34D399] text-[#05080F] border-emerald-700';
                 } else if (isSa) {
                   bgClass =
-                    'bg-gradient-to-b from-amber-500 to-amber-700 text-amber-50 border-amber-800 hover:from-amber-400';
+                    'bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-[#05080F] border-[#0369A1] hover:from-[#7DD3FC]';
                 } else if (isPa) {
                   bgClass =
-                    'bg-gradient-to-b from-slate-700 to-amber-950 text-amber-200 border-slate-950';
+                    'bg-gradient-to-b from-[#1C2B45] to-[#0C4A6E] text-[#BAE6FD] border-[#05080F]';
                 }
 
                 return (
@@ -428,9 +468,9 @@ export const HarmoniumStrip: React.FC = () => {
                     <span
                       className={`font-mono text-[7.5px] font-medium leading-none ${
                         isActive
-                          ? 'text-slate-950'
+                          ? 'text-[#05080F]'
                           : isSa
-                          ? 'text-amber-100'
+                          ? 'text-[#05080F]/80'
                           : 'text-slate-400'
                       }`}
                     >
@@ -444,7 +484,10 @@ export const HarmoniumStrip: React.FC = () => {
 
           <p className="mt-1 text-[10px] text-slate-500">
             Scroll sideways for all 3 octaves ·{' '}
-            <span className="text-amber-400/90">Gold = Sa</span>, subtle tint = Pa · Toggle{' '}
+            <span className="text-[#7DD3FC]">
+              {classical ? 'Blue = Sa' : 'Blue = Root'}
+            </span>
+            , subtle tint = {classical ? 'Pa' : '5th'} · Toggle{' '}
             <span className="text-slate-300">Hold</span> to sustain a drone note hands-free.
           </p>
         </div>

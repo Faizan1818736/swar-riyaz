@@ -30,7 +30,7 @@ function formatDuration(sec: number): string {
 }
 
 export const RecorderControl: React.FC<RecorderControlProps> = ({
-  filePrefix = 'swarriyaz-take',
+  filePrefix = 'vocalab-take',
   compact = false,
 }) => {
   const { startMic } = useApp();
@@ -168,7 +168,7 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={stopRecording}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-rose-500/20 px-3.5 text-xs font-semibold text-rose-200 ring-1 ring-rose-500/45 transition hover:bg-rose-500/30 active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[#F87171]/20 px-3.5 text-xs font-semibold text-red-100 ring-1 ring-[#F87171]/45 transition hover:bg-[#F87171]/30 active:scale-[0.98]"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
               Stop ({formatDuration(elapsedSec)})
@@ -177,16 +177,16 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={() => void startRecording()}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20 active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#F87171]/35 bg-[#F87171]/10 px-3.5 text-xs font-semibold text-[#F87171] transition hover:bg-[#F87171]/20 active:scale-[0.98]"
             >
-              <Circle className="h-3 w-3 fill-rose-500 text-rose-500" />
+              <Circle className="h-3 w-3 fill-[#F87171] text-[#F87171]" />
               {recordingUrl ? 'New Take' : 'Record Take'}
             </button>
           )}
 
           {isRecording && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-300">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#F87171]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#F87171]" />
               Recording mic…
             </span>
           )}
@@ -199,7 +199,7 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
         )}
       </div>
 
-      {error && <p className="mt-2 text-xs text-rose-300">{error}</p>}
+      {error && <p className="mt-2 text-xs text-[#F87171]">{error}</p>}
 
       {recordingUrl && !isRecording && (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -208,11 +208,11 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             controls
             className="h-9 w-full flex-1 rounded-lg opacity-95"
           />
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/[0.1] bg-slate-800 px-3 text-xs font-medium text-amber-300 transition hover:bg-slate-700"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-medium text-[#7DD3FC] transition hover:border-[#38BDF8]/50"
               title="Download recording"
             >
               <Download className="h-3.5 w-3.5" />
@@ -221,7 +221,7 @@ export const RecorderControl: React.FC<RecorderControlProps> = ({
             <button
               type="button"
               onClick={clearTake}
-              className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-xl border border-white/[0.08] bg-slate-900 text-slate-400 transition hover:bg-slate-800 hover:text-rose-300"
+              className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-400 transition hover:border-[#F87171]/40 hover:text-[#F87171]"
               aria-label="Discard recording"
               title="Discard take"
             >

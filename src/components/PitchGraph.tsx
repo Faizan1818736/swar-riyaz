@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EyeOff, Compass } from 'lucide-react';
 import type { PitchSample, ReferencePitchPoint, ScaleMode, TuningSystem } from '../types';
 import {
+  formatOctaveLabel,
   getPitchZone,
   getSwaraForMidi,
   getSwaraFrequency,
   loadNoteLabelMode,
+  localizeClassicalText,
   midiToNoteName,
   saveNoteLabelMode,
   semitoneOffsetToWesternNote,
@@ -83,8 +85,8 @@ const IN_SUR_CENTS = 20;
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 
 const LABEL_MODE_OPTIONS: Array<{ id: NoteLabelMode; label: string }> = [
-  { id: 'both', label: 'Both' },
   { id: 'abc', label: 'ABC' },
+  { id: 'both', label: 'Both' },
   { id: 'swara', label: 'Swara' },
 ];
 
@@ -356,6 +358,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   const propsRef = useRef({
     saFreq,
     rootSaMidi: settings.rootSaMidi,
+    showClassicalTerms: settings.showClassicalTerms,
     labelMode,
     tuningSystem: settings.tuningSystem as TuningSystem,
     scaleMode: (scaleModeOverride ?? settings.scaleMode) as ScaleMode,
@@ -375,6 +378,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   propsRef.current = {
     saFreq,
     rootSaMidi: settings.rootSaMidi,
+    showClassicalTerms: settings.showClassicalTerms,
     labelMode,
     tuningSystem: settings.tuningSystem,
     scaleMode: scaleModeOverride ?? settings.scaleMode,
@@ -592,7 +596,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       const freqToY = (freq: number) => midiToY(freqToContinuousMidi(freq));
 
       // ─── 1. Clear full canvas ───
-      ctx.fillStyle = '#0c101a';
+      ctx.fillStyle = '#05080F';
       ctx.fillRect(0, 0, width, height);
 
       // ─── 2. Piano-Roll Plot Region (STRICTLY clipped right of gutter) ───
@@ -617,10 +621,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
         // Alternating piano-roll lane band
         ctx.fillStyle = isSa
-          ? 'rgba(245, 158, 11, 0.11)'
+          ? 'rgba(56, 189, 248, 0.13)'
           : black
-          ? '#0c101a'
-          : '#131a29';
+          ? '#05080F'
+          : '#0D1524';
         ctx.fillRect(labelGutter, yTop, width - labelGutter, pxPerSemitone + 0.5);
 
         // Lane separator line
@@ -628,16 +632,16 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.moveTo(labelGutter, yCenter);
         ctx.lineTo(width, yCenter);
         if (isSa) {
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.52)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.58)';
           ctx.lineWidth = 1.3;
         } else if (isPa) {
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
           ctx.lineWidth = 1;
         } else if (isC) {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
           ctx.lineWidth = 1;
         } else {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+          ctx.strokeStyle = 'rgba(28, 43, 69, 0.55)';
           ctx.lineWidth = 0.7;
         }
         ctx.stroke();
@@ -647,18 +651,18 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           ctx.beginPath();
           ctx.moveTo(labelGutter, yTop + pxPerSemitone);
           ctx.lineTo(width, yTop + pxPerSemitone);
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
           ctx.lineWidth = 0.8;
           ctx.stroke();
         }
       }
 
-      // Highlighted target note guide line (Ear Trainer)
+      // Highlighted target note guide line (Ear Trainer / Lessons)
       if (p.highlightTargetSemi !== null) {
         const targetMidi = p.rootSaMidi + p.highlightTargetSemi;
         const ty = midiToY(targetMidi);
         ctx.save();
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.6)';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
         ctx.lineWidth = 1.8;
         ctx.setLineDash([6, 6]);
         ctx.beginPath();
@@ -667,7 +671,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.stroke();
         ctx.setLineDash([]);
         if (p.highlightTargetLabel) {
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.92)';
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.95)';
           ctx.font = '600 10.5px "Inter", sans-serif';
           ctx.textAlign = 'right';
           ctx.textBaseline = 'bottom';
@@ -695,8 +699,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           ctx.beginPath();
           ctx.roundRect(xStart + 1, by, bw, blockH, blockH / 2);
           if (isActive) {
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.30)';
-            ctx.strokeStyle = 'rgba(251, 191, 36, 0.92)';
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.36)';
+            ctx.strokeStyle = '#7DD3FC';
             ctx.lineWidth = 1.8;
           } else if (isPast) {
             ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
@@ -704,7 +708,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             ctx.lineWidth = 1;
           } else {
             ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+            ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
             ctx.lineWidth = 1.25;
           }
           ctx.fill();
@@ -721,7 +725,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
                 : p.labelMode === 'both' && bw >= 50
                 ? `${block.short} ${western}`
                 : block.short;
-            ctx.fillStyle = isActive ? '#fef3c7' : isPast ? 'rgba(203,213,225,0.5)' : '#e0f2fe';
+            ctx.fillStyle = isActive ? '#E0F2FE' : isPast ? 'rgba(203,213,225,0.5)' : '#e0f2fe';
             ctx.font = '600 10px "Inter", sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -741,7 +745,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             ? freqToContinuousMidi(latest.frequency)
             : null;
 
-        // First pass: thin diagonal glide connectors for meend transitions
+        // First pass: thin diagonal glide connectors for transitions
         ctx.save();
         ctx.lineWidth = 1.25;
         ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
@@ -788,10 +792,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           ctx.roundRect(xStart, by, bw, capsuleH, radius);
 
           if (isInSur) {
-            ctx.fillStyle = 'rgba(16, 185, 129, 0.42)';
-            ctx.strokeStyle = '#34d399';
+            ctx.fillStyle = 'rgba(52, 211, 153, 0.42)';
+            ctx.strokeStyle = '#34D399';
             ctx.lineWidth = 1.8;
-            ctx.shadowColor = 'rgba(16, 185, 129, 0.72)';
+            ctx.shadowColor = 'rgba(52, 211, 153, 0.72)';
             ctx.shadowBlur = 14;
           } else if (isActive) {
             ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
@@ -841,8 +845,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.lineTo(playheadX, height);
       ctx.strokeStyle =
         isLessonMode || isSongMode
-          ? 'rgba(251, 191, 36, 0.62)'
-          : 'rgba(245, 158, 11, 0.32)';
+          ? 'rgba(125, 211, 252, 0.72)'
+          : 'rgba(125, 211, 252, 0.36)';
       ctx.lineWidth = isLessonMode || isSongMode ? 1.5 : 1.1;
       ctx.setLineDash(isLessonMode || isSongMode ? [] : [4, 4]);
       ctx.stroke();
@@ -966,12 +970,12 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           : 0;
       const thumbY = trackPad + clamp(scrollFrac, 0, 1) * (trackH - thumbH);
 
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.14)';
       ctx.beginPath();
       ctx.roundRect(trackX, trackPad, 3, trackH, 1.5);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
       ctx.beginPath();
       ctx.roundRect(trackX, thumbY, 3, thumbH, 1.5);
       ctx.fill();
@@ -984,7 +988,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.rect(0, 0, labelGutter, height);
       ctx.clip();
 
-      ctx.fillStyle = '#090d14';
+      ctx.fillStyle = '#05080F';
       ctx.fillRect(0, 0, labelGutter, height);
 
       // Tiny white/black key edge ticks on every semitone
@@ -992,7 +996,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         const y = midiToY(midi);
         const tickTop = y - pxPerSemitone * 0.5;
         const black = isBlackPitchClass(midi);
-        ctx.fillStyle = black ? '#0f172a' : 'rgba(226, 232, 240, 0.14)';
+        ctx.fillStyle = black ? '#0D1524' : 'rgba(125, 211, 252, 0.18)';
         ctx.fillRect(labelGutter - 5, tickTop + 0.5, 5, Math.max(1, pxPerSemitone - 1));
       }
 
@@ -1000,7 +1004,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       ctx.beginPath();
       ctx.moveTo(labelGutter - 0.5, 0);
       ctx.lineTo(labelGutter - 0.5, height);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.strokeStyle = '#1C2B45';
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -1029,7 +1033,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
       ctx.textBaseline = 'middle';
 
-      // Draw Sa/Pa and C anchors first so culling prioritizes them
+      // Draw Root/5th and C anchors first so culling prioritizes them
       for (let pass = 0; pass < 2; pass++) {
         for (let midi = firstMidi; midi <= lastMidi; midi++) {
           const y = midiToY(midi);
@@ -1055,17 +1059,17 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
           const primaryFill =
             sw.semitone === 0
-              ? '#fbbf24'
+              ? '#7DD3FC'
               : sw.semitone === 7
-              ? 'rgba(251, 191, 36, 0.84)'
+              ? 'rgba(125, 211, 252, 0.82)'
               : sw.isShuddha
               ? 'rgba(226, 232, 240, 0.9)'
               : 'rgba(148, 163, 184, 0.6)';
           const secondaryFill =
             sw.semitone === 0
-              ? 'rgba(251, 191, 36, 0.85)'
+              ? 'rgba(125, 211, 252, 0.9)'
               : sw.semitone === 7
-              ? 'rgba(251, 191, 36, 0.72)'
+              ? 'rgba(125, 211, 252, 0.72)'
               : 'rgba(148, 163, 184, 0.75)';
 
           if (p.labelMode === 'both') {
@@ -1149,7 +1153,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           }
           if (hudZoneRef.current) {
             hudZoneRef.current.textContent = 'Sing by ear';
-            hudZoneRef.current.style.color = '#fbbf24';
+            hudZoneRef.current.style.color = '#7DD3FC';
           }
           if (hudNeedleRef.current) {
             hudNeedleRef.current.style.left = '50%';
@@ -1159,6 +1163,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         } else if (isActiveSample && latest.nearestSwara && latest.frequency !== null) {
           const sw = latest.nearestSwara;
           const westernNote = semitoneOffsetToWesternNote(p.rootSaMidi, sw.absoluteSemitone);
+          const octaveText = formatOctaveLabel(sw.octave, p.showClassicalTerms);
+          const noteTitle = localizeClassicalText(sw.name, p.showClassicalTerms);
           const cents = Math.round(sw.centsOffset);
           const zone = getPitchZone(Math.abs(cents));
 
@@ -1186,11 +1192,11 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           }
           if (hudNameRef.current) {
             if (p.labelMode === 'both') {
-              hudNameRef.current.textContent = `${westernNote} · ${sw.name} · ${sw.octaveLabel}`;
+              hudNameRef.current.textContent = `${westernNote} · ${noteTitle} · ${octaveText}`;
             } else if (p.labelMode === 'abc') {
-              hudNameRef.current.textContent = `${westernNote} · ${sw.octaveLabel}`;
+              hudNameRef.current.textContent = `${westernNote} · ${octaveText}`;
             } else {
-              hudNameRef.current.textContent = `${sw.name} · ${sw.octaveLabel}`;
+              hudNameRef.current.textContent = `${noteTitle} · ${octaveText}`;
             }
           }
           if (hudFreqRef.current) {
@@ -1257,9 +1263,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     <div className="studio-card relative overflow-hidden rounded-2xl">
       {/* Live Pitch Readout HUD */}
       {showHud && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06] bg-[#0e131b]/95 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#1C2B45] bg-[#0D1524] px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-white/[0.07]">
+            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#05080F] ring-1 ring-[#1C2B45]">
               <span
                 ref={hudOctaveDotTopRef}
                 className="absolute top-1.5 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full opacity-0 transition-opacity"
@@ -1300,8 +1306,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
               Flat
             </span>
-            <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800/90 ring-1 ring-white/[0.06]">
-              <div className="absolute inset-y-0 left-[36.2%] right-[36.2%] bg-emerald-500/20" />
+            <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-[#05080F] ring-1 ring-[#1C2B45]">
+              <div className="absolute inset-y-0 left-[36.2%] right-[36.2%] bg-[#34D399]/20" />
               <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/40" />
               <div
                 ref={hudNeedleRef}
@@ -1320,10 +1326,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       )}
 
       {/* Slim Toolbar ABOVE Canvas (outside drawing area) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0a0f17] px-3 py-1.5">
-        {/* Label Mode: Both | ABC | Swara */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2B45] bg-[#05080F] px-3 py-1.5">
+        {/* Label Mode: ABC | Both | Swara */}
         <div
-          className="inline-flex shrink-0 rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.08]"
+          className="inline-flex shrink-0 rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
           role="group"
           aria-label="Note label format"
         >
@@ -1335,7 +1341,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
               onClick={() => handleLabelModeChange(opt.id)}
               className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
                 labelMode === opt.id
-                  ? 'bg-amber-500/20 text-amber-300'
+                  ? 'bg-[#38BDF8] text-[#05080F]'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -1348,7 +1354,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         {showZoomControls && (
           <div className="flex flex-wrap items-center gap-1.5">
             <div
-              className="inline-flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-white/[0.08]"
+              className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
               role="group"
               aria-label="Vertical range presets"
             >
@@ -1360,7 +1366,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
                   onClick={() => applyPreset(preset.id)}
                   className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
                     activePreset === preset.id
-                      ? 'bg-sky-500/20 text-sky-300'
+                      ? 'bg-[#38BDF8] text-[#05080F]'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1375,8 +1381,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
               onClick={() => setAutoFollow((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold transition ring-1 ${
                 autoFollow
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
-                  : 'bg-slate-900 text-slate-400 ring-white/[0.08] hover:text-slate-200'
+                  ? 'bg-[#34D399]/15 text-[#34D399] ring-[#34D399]/40'
+                  : 'bg-[#0D1524] text-slate-400 ring-[#1C2B45] hover:text-slate-200'
               }`}
               title="Automatically follow vocal or melody pitch vertically"
             >
@@ -1405,9 +1411,9 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center px-3"
             style={{ left: `${gutterCssPx}px` }}
           >
-            <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-amber-500/25 bg-[#0b0f15]/85 px-4 py-3 text-center backdrop-blur-md">
-              <EyeOff className="h-4.5 w-4.5 text-amber-400" />
-              <p className="text-xs font-semibold text-amber-200">Blind Mode — Sing by Ear</p>
+            <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-[#38BDF8]/30 bg-[#05080F]/88 px-4 py-3 text-center backdrop-blur-md">
+              <EyeOff className="h-4.5 w-4.5 text-[#7DD3FC]" />
+              <p className="text-xs font-semibold text-[#BAE6FD]">Blind Mode — Sing by Ear</p>
               <p className="text-[11px] text-slate-400">
                 Your pitch is still recording. Unhide to check your trace!
               </p>
@@ -1421,30 +1427,30 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center px-3"
             style={{ left: `${gutterCssPx}px` }}
           >
-            <div className="rounded-full border border-white/[0.1] bg-[#090d14]/75 px-3.5 py-1.5 text-[11px] font-medium text-slate-300 shadow-lg backdrop-blur-sm">
+            <div className="rounded-full border border-[#1C2B45] bg-[#0D1524]/85 px-3.5 py-1.5 text-[11px] font-medium text-[#BAE6FD] shadow-lg backdrop-blur-sm">
               Tap Start Mic to begin
             </div>
           </div>
         )}
       </div>
 
-      {/* Compact Horizontal Legend Bar BELOW Canvas (never covers C#2/C2) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0a0f17] px-3.5 py-1.5 text-[10.5px] font-medium text-slate-400">
+      {/* Compact Horizontal Legend Bar BELOW Canvas */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2B45] bg-[#05080F] px-3.5 py-1.5 text-[10.5px] font-medium text-slate-400">
         <div className="flex flex-wrap items-center gap-3">
           {hasSongCurve && (
-            <span className="inline-flex items-center gap-1.5 text-sky-300">
-              <span className="h-2 w-3.5 rounded-full bg-sky-400/50 ring-1 ring-sky-300/80" />
+            <span className="inline-flex items-center gap-1.5 text-[#7DD3FC]">
+              <span className="h-2 w-3.5 rounded-full bg-[#38BDF8]/45 ring-1 ring-[#7DD3FC]/80" />
               Target
             </span>
           )}
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" /> ±15¢
+            <span className="h-2 w-2 rounded-full bg-[#34D399]" /> ±15¢
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-amber-400" /> ±35¢
+            <span className="h-2 w-2 rounded-full bg-[#FBBF24]" /> ±35¢
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-rose-400" /> &gt;35¢
+            <span className="h-2 w-2 rounded-full bg-[#F87171]" /> &gt;35¢
           </span>
         </div>
         <span className="font-mono text-[10px] text-slate-500">

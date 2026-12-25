@@ -114,6 +114,7 @@ export interface AppSettings {
   talaId: TalaId;
   talaBpm: number;
   talaVolume: number; // 0..1
+  showClassicalTerms: boolean; // False = plain English labels, True = Indian classical jargon
 }
 
 export interface EarStats {

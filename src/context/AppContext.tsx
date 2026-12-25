@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   talaId: 'keherwa',
   talaBpm: 92,
   talaVolume: 0.5,
+  showClassicalTerms: false,
 };
 
 const DEFAULT_EAR_STATS: EarStats = {

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.swarriyaz.app',
-  appName: 'SwarRiyaz',
+  appName: 'VocaLab',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

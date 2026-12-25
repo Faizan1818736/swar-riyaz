@@ -106,7 +106,7 @@ export function loadNoteLabelMode(): NoteLabelMode {
   } catch {
     // Ignore storage access errors
   }
-  return 'both';
+  return 'abc';
 }
 
 export function saveNoteLabelMode(mode: NoteLabelMode): void {
@@ -155,6 +155,65 @@ export function getOctaveLabel(
   if (octave === 0) return 'Madhya';
   if (octave === 1) return 'Taar';
   return 'Ati-Taar';
+}
+
+export function formatOctaveLabel(octave: number, showClassical: boolean): string {
+  if (showClassical) return getOctaveLabel(octave);
+  if (octave <= -2) return 'Very Low';
+  if (octave === -1) return 'Low';
+  if (octave === 0) return 'Mid';
+  if (octave === 1) return 'High';
+  return 'Very High';
+}
+
+/**
+ * Replaces Indian classical vocal terms with plain English equivalents when
+ * `showClassical` is false (default). Leaves text untouched when true.
+ */
+export function localizeClassicalText(text: string, showClassical: boolean): string {
+  if (showClassical) return text;
+  return text
+    .replace(/\bAti-Mandra\b/g, 'Very Low')
+    .replace(/\bAti-Taar\b/g, 'Very High')
+    .replace(/\bMandra\s*\(Low-Octave\s*Kharaj\)/gi, 'Low Octave')
+    .replace(/\bMandra\b/g, 'Low')
+    .replace(/\bMadhya\b/g, 'Mid')
+    .replace(/\bTaar\s+Sa\b/g, 'High Root')
+    .replace(/\bTaar\b/g, 'High')
+    .replace(/\bKharaj\b/g, 'Low Range')
+    .replace(/\bSargam\b/g, 'Scale')
+    .replace(/\bAlankars\b/g, 'Patterns')
+    .replace(/\bAlankar\b/g, 'Pattern')
+    .replace(/\bSa[–-]Pa[–-]Sa\b/g, 'Root + 5th')
+    .replace(/\bSa[–-]Ma[–-]Sa\b/g, 'Root + 4th')
+    .replace(/\bTanpura\b/g, 'Background Drone')
+    .replace(/\btanpura\b/g, 'background drone')
+    .replace(/\bIn-Sur\b/g, 'On Pitch')
+    .replace(/\bin-sur\b/g, 'on pitch')
+    .replace(/\bFree Riyaz\b/g, 'Free Practice')
+    .replace(/\bRiyaz\b/g, 'Practice')
+    .replace(/\bShuddha\s+Sa\b/g, 'Root')
+    .replace(/\bKomal\s+Re\b/g, 'Minor 2nd')
+    .replace(/\bShuddha\s+Re\b/g, 'Major 2nd')
+    .replace(/\bKomal\s+Ga\b/g, 'Minor 3rd')
+    .replace(/\bShuddha\s+Ga\b/g, 'Major 3rd')
+    .replace(/\bShuddha\s+Ma\b/g, 'Perfect 4th')
+    .replace(/\bTivra\s+Ma\b/g, 'Augmented 4th')
+    .replace(/\bKomal\s+Dha\b/g, 'Minor 6th')
+    .replace(/\bShuddha\s+Dha\b/g, 'Major 6th')
+    .replace(/\bKomal\s+Ni\b/g, 'Minor 7th')
+    .replace(/\bShuddha\s+Ni\b/g, 'Major 7th')
+    .replace(/\bShuddha\b/g, 'Major')
+    .replace(/\bKomal\s*&\s*Tivra\s+Swaras\b/gi, 'Chromatic Notes')
+    .replace(/\bSwaras\b/g, 'Notes')
+    .replace(/\bswaras\b/g, 'notes')
+    .replace(/\bswara\b/g, 'note')
+    .replace(/\bSwara\b/g, 'Note')
+    .replace(/\bmeend\b/gi, 'glide')
+    .replace(/\bThaats\b/g, 'scales')
+    .replace(/\bTala\b/g, 'Rhythm')
+    .replace(/\bPa\b/g, '5th')
+    .replace(/\bSa\b/g, 'Root');
 }
 
 export function getSwaraFrequency(
@@ -249,7 +308,7 @@ export function findNearestSwara(
 }
 
 export interface PitchZone {
-  label: 'In Tune' | 'Close' | 'Off';
+  label: 'On Pitch' | 'Close' | 'Off';
   color: string;
   glow: string;
   textClass: string;
@@ -258,25 +317,25 @@ export interface PitchZone {
 export function getPitchZone(absCents: number): PitchZone {
   if (absCents <= 15) {
     return {
-      label: 'In Tune',
-      color: '#10b981', // emerald-500
-      glow: 'rgba(16, 185, 129, 0.5)',
-      textClass: 'text-emerald-400',
+      label: 'On Pitch',
+      color: '#34D399', // mint
+      glow: 'rgba(52, 211, 153, 0.52)',
+      textClass: 'text-[#34D399]',
     };
   }
   if (absCents <= 35) {
     return {
       label: 'Close',
-      color: '#f59e0b', // amber-500
-      glow: 'rgba(245, 158, 11, 0.45)',
-      textClass: 'text-amber-400',
+      color: '#FBBF24', // amber
+      glow: 'rgba(251, 191, 36, 0.45)',
+      textClass: 'text-[#FBBF24]',
     };
   }
   return {
     label: 'Off',
-    color: '#f43f5e', // rose-500
-    glow: 'rgba(244, 63, 94, 0.42)',
-    textClass: 'text-rose-400',
+    color: '#F87171', // coral
+    glow: 'rgba(248, 113, 113, 0.45)',
+    textClass: 'text-[#F87171]',
   };
 }
 

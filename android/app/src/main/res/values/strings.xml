@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">SwarRiyaz</string>
-    <string name="title_activity_main">SwarRiyaz</string>
+    <string name="app_name">VocaLab</string>
+    <string name="title_activity_main">VocaLab</string>
     <string name="package_name">com.swarriyaz.app</string>
     <string name="custom_url_scheme">com.swarriyaz.app</string>
 </resources>

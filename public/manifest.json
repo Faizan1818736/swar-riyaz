@@ -1,12 +1,12 @@
 {
-  "name": "SwarRiyaz — Hindustani Vocal Trainer",
-  "short_name": "SwarRiyaz",
-  "description": "Mobile-first Indian Classical (Hindustani) vocal training studio with live pitch tracking, tanpura drone, guided lessons, and ear training.",
+  "name": "VocaLab — Vocal Studio",
+  "short_name": "VocaLab",
+  "description": "Mobile-first vocal training studio with live pitch tracking, background drone, guided lessons, song practice, and ear training.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#090c10",
-  "theme_color": "#0d1117",
+  "background_color": "#05080F",
+  "theme_color": "#0D1524",
   "icons": [
     {
       "src": "/icons/icon.svg",

@@ -12,6 +12,7 @@ export const TalaBar: React.FC = () => {
     talaBol,
     toggleTala,
   } = useApp();
+  const classical = settings.showClassicalTerms;
 
   const activeTala = TALAS[settings.talaId];
 
@@ -19,12 +20,12 @@ export const TalaBar: React.FC = () => {
     <div className="studio-card rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
             <Drum className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Tala Rhythm Loop
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              {classical ? 'Tala Rhythm Loop' : 'Rhythm Loop'}
             </h2>
             <p className="text-[11px] text-slate-500">
               {talaPlaying
@@ -40,25 +41,25 @@ export const TalaBar: React.FC = () => {
           onClick={() => void toggleTala()}
           className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition active:scale-[0.98] ${
             talaPlaying
-              ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 hover:bg-amber-500/25'
-              : 'bg-slate-800 text-slate-200 ring-1 ring-white/[0.08] hover:bg-slate-700'
+              ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/55 hover:bg-[#38BDF8]/25'
+              : 'bg-[#05080F] text-slate-200 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40 hover:bg-[#111C30]'
           }`}
         >
           {talaPlaying ? (
             <>
               <Square className="h-3 w-3 fill-current" />
-              Stop Tala
+              {classical ? 'Stop Tala' : 'Stop Rhythm'}
             </>
           ) : (
             <>
               <Play className="h-3 w-3 fill-current" />
-              Start Tala
+              {classical ? 'Start Tala' : 'Start Rhythm'}
             </>
           )}
         </button>
       </div>
 
-      {/* Tala selector pills */}
+      {/* Rhythm selector pills */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {TALA_LIST.map((tala) => {
           const selected = settings.talaId === tala.id;
@@ -72,10 +73,10 @@ export const TalaBar: React.FC = () => {
                   talaBpm: tala.defaultBpm,
                 })
               }
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                 selected
-                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
-                  : 'bg-slate-900/70 text-slate-400 ring-1 ring-white/[0.06] hover:text-slate-200'
+                  ? 'bg-[#38BDF8] text-[#05080F]'
+                  : 'bg-[#05080F]/80 text-slate-400 ring-1 ring-[#1C2B45] hover:text-slate-200'
               }`}
             >
               {tala.name} ({tala.beats})
@@ -84,7 +85,7 @@ export const TalaBar: React.FC = () => {
         })}
       </div>
 
-      {/* Visual Beat Cycle Dots (highlighting Sam & Khali) */}
+      {/* Visual Beat Cycle Dots */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {Array.from({ length: activeTala.beats }, (_, idx) => {
           const beatNum = idx + 1;
@@ -96,20 +97,28 @@ export const TalaBar: React.FC = () => {
             <div
               key={beatNum}
               title={`Beat ${beatNum}: ${activeTala.bols[idx]}${
-                isSam ? ' (Sam)' : isKhali ? ' (Khali)' : ''
+                isSam
+                  ? classical
+                    ? ' (Sam)'
+                    : ' (Accent)'
+                  : isKhali
+                  ? classical
+                    ? ' (Khali)'
+                    : ' (Open)'
+                  : ''
               }`}
               className={`flex h-6 min-w-[24px] items-center justify-center rounded-full font-mono text-[10px] font-semibold transition-transform ${
                 isCurrent
                   ? isSam
-                    ? 'scale-115 bg-amber-400 text-slate-950 shadow-md shadow-amber-400/40'
+                    ? 'scale-115 bg-[#38BDF8] text-[#05080F] shadow-md shadow-[#38BDF8]/40'
                     : isKhali
-                    ? 'scale-110 bg-cyan-400/25 text-cyan-200 ring-2 ring-cyan-400'
-                    : 'scale-110 bg-emerald-400/25 text-emerald-200 ring-1 ring-emerald-400'
+                    ? 'scale-110 bg-[#7DD3FC]/25 text-[#E0F2FE] ring-2 ring-[#7DD3FC]'
+                    : 'scale-110 bg-[#34D399]/25 text-emerald-100 ring-1 ring-[#34D399]'
                   : isSam
-                  ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40'
+                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-[#38BDF8]/45'
                   : isKhali
-                  ? 'bg-transparent text-cyan-300/70 ring-1 ring-cyan-500/35'
-                  : 'bg-slate-900/80 text-slate-500 ring-1 ring-white/[0.06]'
+                  ? 'bg-transparent text-[#7DD3FC]/70 ring-1 ring-[#7DD3FC]/35'
+                  : 'bg-[#05080F]/90 text-slate-500 ring-1 ring-[#1C2B45]'
               }`}
             >
               {beatNum}
@@ -121,16 +130,16 @@ export const TalaBar: React.FC = () => {
       {/* Legend */}
       <div className="mt-2 flex items-center gap-3 text-[10px] text-slate-500">
         <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-amber-400" /> Sam (1)
+          <span className="h-2 w-2 rounded-full bg-[#38BDF8]" /> {classical ? 'Sam (1)' : 'Accent (1)'}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full ring-1 ring-cyan-400" /> Khali (
-          {activeTala.khaliBeats.join(', ')})
+          <span className="h-2 w-2 rounded-full ring-1 ring-[#7DD3FC]" />{' '}
+          {classical ? 'Khali' : 'Open'} ({activeTala.khaliBeats.join(', ')})
         </span>
       </div>
 
       {/* BPM & Volume */}
-      <div className="mt-3 grid gap-2.5 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+      <div className="mt-3 grid gap-2.5 border-t border-[#1C2B45] pt-3 sm:grid-cols-2">
         <div className="flex items-center gap-2.5">
           <span className="w-8 text-xs font-medium text-slate-400">BPM</span>
           <input
@@ -140,10 +149,10 @@ export const TalaBar: React.FC = () => {
             step={2}
             value={settings.talaBpm}
             onChange={(e) => updateSettings({ talaBpm: Number(e.target.value) })}
-            aria-label="Tala BPM"
+            aria-label="Rhythm BPM"
             className="studio-slider flex-1"
           />
-          <span className="w-9 text-right font-mono text-xs text-amber-300">
+          <span className="w-9 text-right font-mono text-xs text-[#7DD3FC]">
             {settings.talaBpm}
           </span>
         </div>
@@ -157,7 +166,7 @@ export const TalaBar: React.FC = () => {
             step={0.01}
             value={settings.talaVolume}
             onChange={(e) => updateSettings({ talaVolume: parseFloat(e.target.value) })}
-            aria-label="Tala volume"
+            aria-label="Rhythm volume"
             className="studio-slider flex-1"
           />
           <span className="w-9 text-right font-mono text-xs text-slate-400">

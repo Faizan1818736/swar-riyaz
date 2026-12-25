@@ -28,7 +28,9 @@ function percentile(sorted: number[], p: number): number {
 }
 
 export const RangeFinder: React.FC = () => {
-  const { micStatus, startMic, updateSettings, subscribePitch, playReferenceNote } = useApp();
+  const { settings, micStatus, startMic, updateSettings, subscribePitch, playReferenceNote } =
+    useApp();
+  const classical = settings.showClassicalTerms;
 
   const [phase, setPhase] = useState<RangePhase>('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -135,12 +137,13 @@ export const RangeFinder: React.FC = () => {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-100">
-            <Sparkles className="h-4 w-4 text-amber-400" />
+            <Sparkles className="h-4 w-4 text-[#7DD3FC]" />
             Quick Range Finder (10s)
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             Sing your lowest comfortable note for 5s, then your highest comfortable note for 5s to
-            get a personalized root <span className="font-semibold text-amber-300">Sa</span>.
+            get a personalized{' '}
+            <span className="font-semibold text-[#7DD3FC]">{classical ? 'root Sa' : 'key'}</span>.
           </p>
         </div>
       </div>
@@ -149,7 +152,7 @@ export const RangeFinder: React.FC = () => {
       {phase !== 'idle' && (
         <div className="mt-4">
           <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span className="font-medium text-amber-300">
+            <span className="font-medium text-[#7DD3FC]">
               {phase === 'low'
                 ? 'Step 1/2: Sing your LOWEST comfortable note (“Aaa…”)'
                 : phase === 'high'
@@ -162,9 +165,9 @@ export const RangeFinder: React.FC = () => {
                 : `${Math.ceil((PHASE_DURATION_MS - elapsedMs) / 1000)}s`}
             </span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+          <div className="h-2 overflow-hidden rounded-full bg-[#05080F] ring-1 ring-[#1C2B45]">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-75"
+              className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#34D399] transition-[width] duration-75"
               style={{ width: `${totalProgress}%` }}
             />
           </div>
@@ -172,7 +175,7 @@ export const RangeFinder: React.FC = () => {
             <p className="mt-2 font-mono text-xs text-slate-300">
               Live pitch:{' '}
               {liveHz !== null ? (
-                <span className="text-emerald-400">
+                <span className="text-[#34D399]">
                   {midiToNoteName(Math.round(frequencyToMidi(liveHz)))} ({liveHz.toFixed(1)} Hz)
                 </span>
               ) : (
@@ -185,7 +188,7 @@ export const RangeFinder: React.FC = () => {
 
       {/* Results Card */}
       {phase === 'done' && (
-        <div className="mt-4 rounded-xl border border-white/[0.08] bg-slate-900/80 p-3.5">
+        <div className="mt-4 rounded-xl border border-[#1C2B45] bg-[#05080F]/85 p-3.5">
           {result ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid grid-cols-3 gap-3 text-center sm:text-left">
@@ -208,8 +211,10 @@ export const RangeFinder: React.FC = () => {
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">Suggested Sa</p>
-                  <p className="font-mono text-base font-bold text-amber-300">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                    {classical ? 'Suggested Sa' : 'Suggested Key'}
+                  </p>
+                  <p className="font-mono text-base font-bold text-[#7DD3FC]">
                     {midiToNoteName(result.recommendedMidi)}
                   </p>
                   <p className="text-[10px] text-slate-400">{result.rangeSemitones} st span</p>
@@ -223,8 +228,8 @@ export const RangeFinder: React.FC = () => {
                   onClick={() => void applyRecommendedSa()}
                   className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition ${
                     applied
-                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                      ? 'bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/40'
+                      : 'bg-[#38BDF8] text-[#05080F] hover:bg-[#7DD3FC]'
                   }`}
                 >
                   {applied ? (
@@ -233,13 +238,13 @@ export const RangeFinder: React.FC = () => {
                       Applied {midiToNoteName(result.recommendedMidi)}
                     </>
                   ) : (
-                    `Use ${midiToNoteName(result.recommendedMidi)} as Sa`
+                    `Use ${midiToNoteName(result.recommendedMidi)} as ${classical ? 'Sa' : 'Key'}`
                   )}
                 </button>
               </div>
             </div>
           ) : (
-            <p className="text-xs text-rose-300">
+            <p className="text-xs text-[#F87171]">
               Not enough clear vocal audio was captured. Try raising Mic Sensitivity slightly and
               singing steadily in a quiet room.
             </p>
@@ -253,7 +258,7 @@ export const RangeFinder: React.FC = () => {
           type="button"
           onClick={() => void beginTest()}
           disabled={phase === 'low' || phase === 'high'}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-4 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/25 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {phase === 'done' ? (
             <>
@@ -262,7 +267,7 @@ export const RangeFinder: React.FC = () => {
             </>
           ) : phase === 'low' || phase === 'high' ? (
             <>
-              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
               Recording…
             </>
           ) : (

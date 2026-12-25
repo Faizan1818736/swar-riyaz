@@ -16,25 +16,24 @@ import {
   saveCompletedLessons,
   type CourseLesson,
 } from '../data/lessons';
-import { getSwaraForMidi, loadNoteLabelMode } from '../music/swaras';
+import { getSwaraForMidi, loadNoteLabelMode, localizeClassicalText } from '../music/swaras';
 import { useApp } from '../context/AppContext';
 import { LessonPlayer } from '../components/LessonPlayer';
-import { SwaraGlyph } from '../components/SwaraGlyph';
+import { SwaraGlyph } from './../components/SwaraGlyph';
 
 export const LessonsPage: React.FC = () => {
   const { settings } = useApp();
+  const classical = settings.showClassicalTerms;
   const [completedIds, setCompletedIds] = useState<Set<string>>(() => loadCompletedLessons());
   const [selectedLesson, setSelectedLesson] = useState<CourseLesson | null>(null);
 
   const labelMode = loadNoteLabelMode();
 
-  // Determine the next unfinished lesson for the top "Continue" highlight
   const continueLesson = useMemo(
     () => COURSE_LESSONS.find((l) => !completedIds.has(l.id)) ?? null,
     [completedIds]
   );
 
-  // Default-open the chapter containing the next unfinished lesson (or Chapter 1)
   const [openChapters, setOpenChapters] = useState<Set<number>>(() => {
     const firstUnfinished = COURSE_LESSONS.find((l) => !loadCompletedLessons().has(l.id));
     return new Set([firstUnfinished?.chapter ?? 1]);
@@ -94,12 +93,13 @@ export const LessonsPage: React.FC = () => {
             Vocal Course
           </h1>
           <p className="mt-0.5 text-xs text-slate-400">
-            6 chapters · 20 interactive hold-and-lock lessons dynamically tuned to your Sa.
+            6 chapters · 20 interactive hold-and-lock lessons tuned to your{' '}
+            {classical ? 'Sa' : 'key'}.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-slate-900/80 px-3 py-1.5 text-xs">
-          <Trophy className="h-3.5 w-3.5 text-amber-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-3 py-1.5 text-xs">
+          <Trophy className="h-3.5 w-3.5 text-[#7DD3FC]" />
           <span className="font-mono font-semibold text-slate-100">
             {doneCount} / {totalCount}
           </span>
@@ -108,9 +108,9 @@ export const LessonsPage: React.FC = () => {
       </div>
 
       {/* Overall progress bar */}
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/80">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0D1524] ring-1 ring-[#1C2B45]">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-300"
+          className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#34D399] transition-[width] duration-300"
           style={{ width: `${overallPct}%` }}
         />
       </div>
@@ -124,26 +124,28 @@ export const LessonsPage: React.FC = () => {
             setSelectedLesson(continueLesson);
             setOpenChapters((prev) => new Set(prev).add(continueLesson.chapter));
           }}
-          className="studio-card group flex flex-col gap-3 rounded-2xl border-amber-500/35 bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-transparent p-4 text-left transition hover:border-amber-400/60 active:scale-[0.99] sm:flex-row sm:items-center sm:justify-between"
+          className="studio-card group flex flex-col gap-3 rounded-2xl border-[#38BDF8]/40 bg-gradient-to-r from-[#38BDF8]/14 via-[#0D1524] to-[#0D1524] p-4 text-left transition hover:border-[#7DD3FC]/70 active:scale-[0.99] sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#7DD3FC]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
               Continue · Chapter {continueLesson.chapter} · Lesson {continueLesson.number}
             </span>
-            <h2 className="mt-1 font-display text-lg font-bold text-slate-100 group-hover:text-amber-200">
-              {continueLesson.title}
+            <h2 className="mt-1 font-display text-lg font-bold text-slate-100 group-hover:text-[#BAE6FD]">
+              {localizeClassicalText(continueLesson.title, classical)}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-300/90">{continueLesson.goalText}</p>
+            <p className="mt-0.5 text-xs text-slate-300/90">
+              {localizeClassicalText(continueLesson.goalText, classical)}
+            </p>
           </div>
-          <span className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-slate-950 shadow-lg shadow-amber-500/20 transition group-hover:bg-amber-400">
+          <span className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#38BDF8] px-4 text-xs font-semibold text-[#05080F] shadow-lg shadow-[#38BDF8]/25 transition group-hover:bg-[#7DD3FC]">
             <Play className="h-3.5 w-3.5 fill-current" />
             Continue
           </span>
         </button>
       ) : (
-        <div className="studio-card flex items-center gap-3 rounded-2xl border-emerald-500/35 bg-emerald-500/10 p-4">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+        <div className="studio-card flex items-center gap-3 rounded-2xl border-[#34D399]/35 bg-[#34D399]/10 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#34D399]/20 text-[#34D399]">
             <Trophy className="h-5 w-5" />
           </div>
           <div>
@@ -157,7 +159,7 @@ export const LessonsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 6 Collapsible Chapter Cards (all clickable anytime) */}
+      {/* 6 Collapsible Chapter Cards */}
       <div className="flex flex-col gap-3">
         {COURSE_CHAPTERS.map((chapter) => {
           const lessons = getLessonsByChapter(chapter.id);
@@ -168,7 +170,6 @@ export const LessonsPage: React.FC = () => {
 
           return (
             <div key={chapter.id} className="studio-card overflow-hidden rounded-2xl">
-              {/* Chapter Header (always clickable) */}
               <button
                 type="button"
                 onClick={() => toggleChapter(chapter.id)}
@@ -178,23 +179,25 @@ export const LessonsPage: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-sm font-bold text-slate-100 sm:text-base">
-                      {chapter.title}
+                      {localizeClassicalText(chapter.title, classical)}
                     </h2>
                     <span
                       className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ring-1 ${
                         isCompleteChapter
-                          ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
-                          : 'bg-slate-900 text-slate-300 ring-white/[0.08]'
+                          ? 'bg-[#34D399]/15 text-[#34D399] ring-[#34D399]/35'
+                          : 'bg-[#05080F] text-slate-300 ring-[#1C2B45]'
                       }`}
                     >
                       {chapterDone} / {lessons.length} done
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-400">{chapter.subtitle}</p>
-                  <div className="mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-slate-800/90">
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {localizeClassicalText(chapter.subtitle, classical)}
+                  </p>
+                  <div className="mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-[#05080F]">
                     <div
                       className={`h-full rounded-full transition-[width] duration-300 ${
-                        isCompleteChapter ? 'bg-emerald-400' : 'bg-amber-400'
+                        isCompleteChapter ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
                       }`}
                       style={{ width: `${chapterPct}%` }}
                     />
@@ -207,13 +210,12 @@ export const LessonsPage: React.FC = () => {
                 )}
               </button>
 
-              {/* Expanded Lessons List */}
               {isOpen && (
-                <div className="border-t border-white/[0.06] bg-[#0b0f16]/60 p-3">
+                <div className="border-t border-[#1C2B45] bg-[#05080F]/65 p-3">
                   {chapter.note && (
-                    <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                      <span>{chapter.note}</span>
+                    <div className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-3 py-2 text-[11px] text-[#BAE6FD]">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
+                      <span>{localizeClassicalText(chapter.note, classical)}</span>
                     </div>
                   )}
 
@@ -232,10 +234,10 @@ export const LessonsPage: React.FC = () => {
                           onClick={() => setSelectedLesson(lesson)}
                           className={`group flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 text-left transition active:scale-[0.99] ${
                             isNext
-                              ? 'border-amber-500/45 bg-amber-500/10 hover:bg-amber-500/15'
+                              ? 'border-[#38BDF8]/50 bg-[#38BDF8]/10 hover:bg-[#38BDF8]/15'
                               : isDone
-                              ? 'border-emerald-500/25 bg-emerald-500/[0.06] hover:border-emerald-500/40'
-                              : 'border-white/[0.07] bg-slate-900/75 hover:border-amber-500/35 hover:bg-slate-800/70'
+                              ? 'border-[#34D399]/25 bg-[#34D399]/[0.06] hover:border-[#34D399]/40'
+                              : 'border-[#1C2B45] bg-[#0D1524] hover:border-[#38BDF8]/40'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -243,10 +245,10 @@ export const LessonsPage: React.FC = () => {
                               <span
                                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold ${
                                   isDone
-                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    ? 'bg-[#34D399]/20 text-[#34D399]'
                                     : isNext
-                                    ? 'bg-amber-500 text-slate-950'
-                                    : 'bg-slate-800 text-slate-300'
+                                    ? 'bg-[#38BDF8] text-[#05080F]'
+                                    : 'bg-[#05080F] text-slate-300 ring-1 ring-[#1C2B45]'
                                 }`}
                               >
                                 {isDone ? (
@@ -256,15 +258,15 @@ export const LessonsPage: React.FC = () => {
                                 )}
                               </span>
                               <div>
-                                <h3 className="font-display text-sm font-bold text-slate-100 group-hover:text-amber-200">
-                                  {lesson.title}
+                                <h3 className="font-display text-sm font-bold text-slate-100 group-hover:text-[#BAE6FD]">
+                                  {localizeClassicalText(lesson.title, classical)}
                                 </h3>
                                 <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                                  {lesson.goalText}
+                                  {localizeClassicalText(lesson.goalText, classical)}
                                 </p>
                               </div>
                             </div>
-                            <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-amber-300" />
+                            <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-[#7DD3FC]" />
                           </div>
 
                           {/* Preview pills */}
@@ -278,7 +280,7 @@ export const LessonsPage: React.FC = () => {
                                 return (
                                   <span
                                     key={`${lesson.id}-p-${idx}`}
-                                    className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-slate-950/70 px-1.5 text-[10px] font-semibold text-slate-300 ring-1 ring-white/[0.06]"
+                                    className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-[#05080F] px-1.5 text-[10px] font-semibold text-slate-300 ring-1 ring-[#1C2B45]"
                                   >
                                     {labelMode !== 'abc' && (
                                       <SwaraGlyph short={info.short} octave={info.octave} />

@@ -7,11 +7,13 @@ const SILENCE_RESET_MS = 280;
 
 export const StabilityPanel: React.FC = () => {
   const {
+    settings,
     subscribePitch,
     bestBreathHoldSec,
     updateBestBreathHold,
     micStatus,
   } = useApp();
+  const classical = settings.showClassicalTerms;
 
   const [enabled, setEnabled] = useState(false);
   const [holdSec, setHoldSec] = useState(0);
@@ -67,7 +69,6 @@ export const StabilityPanel: React.FC = () => {
       const centsFromSa = sample.semitonesFromSa * 100;
       const win = centsWindowRef.current;
       win.push({ t: now, centsFromSa });
-      // Keep last 2.2 seconds for smooth pitch variance calculation
       const cutoff = now - 2200;
       while (win.length > 0 && win[0].t < cutoff) {
         win.shift();
@@ -83,7 +84,6 @@ export const StabilityPanel: React.FC = () => {
           const variance =
             win.reduce((s, p) => s + (p.centsFromSa - mean) ** 2, 0) / win.length;
           const stdDev = Math.sqrt(variance);
-          // 0¢ stdDev -> 100%, 10¢ stdDev -> ~82%, 45¢+ stdDev -> low stability
           const score = Math.round(Math.max(0, Math.min(100, 100 - stdDev * 1.9)));
           setStabilityScore(score);
         } else {
@@ -97,12 +97,12 @@ export const StabilityPanel: React.FC = () => {
     <div className="studio-card rounded-2xl p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#7DD3FC]">
             <Wind className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Kharaj &amp; Stability Mode
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              {classical ? 'Kharaj & Stability Mode' : 'Low Range & Stability Mode'}
             </h2>
             <p className="text-[11px] text-slate-500">
               Breath hold timer &amp; live cents variance
@@ -116,7 +116,7 @@ export const StabilityPanel: React.FC = () => {
           aria-checked={enabled}
           onClick={() => setEnabled((v) => !v)}
           className={`relative h-6.5 w-11 shrink-0 rounded-full transition ${
-            enabled ? 'bg-amber-500' : 'bg-slate-700'
+            enabled ? 'bg-[#38BDF8]' : 'bg-[#1C2B45]'
           }`}
         >
           <span
@@ -128,11 +128,11 @@ export const StabilityPanel: React.FC = () => {
       </div>
 
       {enabled && (
-        <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-white/[0.06] pt-3.5">
+        <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-[#1C2B45] pt-3.5">
           {/* Live Breath Hold */}
-          <div className="rounded-xl bg-slate-900/75 px-3 py-2.5 ring-1 ring-white/[0.06]">
+          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
             <p className="text-[10px] uppercase tracking-wider text-slate-400">Breath Hold</p>
-            <p className="mt-0.5 font-mono text-lg font-bold text-amber-300">
+            <p className="mt-0.5 font-mono text-lg font-bold text-[#7DD3FC]">
               {holdSec.toFixed(1)}s
             </p>
             <p className="text-[10px] text-slate-500">
@@ -141,9 +141,9 @@ export const StabilityPanel: React.FC = () => {
           </div>
 
           {/* Personal Best */}
-          <div className="rounded-xl bg-slate-900/75 px-3 py-2.5 ring-1 ring-white/[0.06]">
+          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
             <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-400">
-              <Trophy className="h-3 w-3 text-amber-400" />
+              <Trophy className="h-3 w-3 text-[#7DD3FC]" />
               Best
             </p>
             <p className="mt-0.5 font-mono text-lg font-bold text-slate-100">
@@ -153,9 +153,9 @@ export const StabilityPanel: React.FC = () => {
           </div>
 
           {/* Stability Score */}
-          <div className="rounded-xl bg-slate-900/75 px-3 py-2.5 ring-1 ring-white/[0.06]">
+          <div className="rounded-xl bg-[#05080F]/85 px-3 py-2.5 ring-1 ring-[#1C2B45]">
             <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-slate-400">
-              <Activity className="h-3 w-3 text-emerald-400" />
+              <Activity className="h-3 w-3 text-[#34D399]" />
               Stability
             </p>
             <p
@@ -163,10 +163,10 @@ export const StabilityPanel: React.FC = () => {
                 stabilityScore === null
                   ? 'text-slate-500'
                   : stabilityScore >= 82
-                  ? 'text-emerald-400'
+                  ? 'text-[#34D399]'
                   : stabilityScore >= 60
-                  ? 'text-amber-400'
-                  : 'text-rose-400'
+                  ? 'text-[#FBBF24]'
+                  : 'text-[#F87171]'
               }`}
             >
               {stabilityScore !== null ? `${stabilityScore}%` : '—'}
