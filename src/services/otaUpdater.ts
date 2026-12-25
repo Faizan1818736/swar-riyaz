@@ -1,13 +1,45 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { LiveUpdate } from '@capawesome/capacitor-live-update';
 
 const VERSION_URL =
   'https://github.com/Faizan1818736/swar-riyaz/releases/latest/download/version.json';
-const FETCH_TIMEOUT_MS = 5000;
 
 interface RemoteVersionManifest {
   bundleId: string;
   url: string;
+}
+
+export type OtaStatusKind = 'up-to-date' | 'update-ready' | 'offline-or-error' | 'web';
+
+export interface OtaCheckResult {
+  status: OtaStatusKind;
+  currentBundleId: string;
+  remoteBundleId?: string;
+  message?: string;
+}
+
+let cachedStatus: OtaCheckResult | null = null;
+
+function formatErrorMessage(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : 'Unable to reach update server.';
+  const compact = raw.replace(/\s+/g, ' ').trim();
+  if (!compact) return 'Unable to reach update server.';
+  return compact.length > 90 ? `${compact.slice(0, 89)}…` : compact;
+}
+
+function getFallbackBundleId(): string {
+  const envId = import.meta.env.VITE_BUNDLE_ID;
+  return typeof envId === 'string' && envId.trim() ? envId.trim() : 'builtin';
+}
+
+function setCached(result: OtaCheckResult): OtaCheckResult {
+  cachedStatus = result;
+  return result;
 }
 
 /**
@@ -24,57 +56,152 @@ export async function initLiveUpdate(): Promise<void> {
 }
 
 /**
- * Silently checks GitHub Releases `version.json` for a newer OTA bundle.
- * Returns `true` when a new zip bundle has been downloaded and queued for next load.
+ * Returns the latest known OTA status (or current bundle info if not checked yet).
  */
-export async function checkForOtaUpdate(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+export async function getOtaStatus(): Promise<OtaCheckResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return setCached({
+      status: 'web',
+      currentBundleId: 'Web / Vercel',
+      message: 'Web app updates automatically via Vercel.',
+    });
+  }
 
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  if (cachedStatus) {
+    return cachedStatus;
+  }
 
   try {
-    const res = await fetch(VERSION_URL, {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!res.ok) return false;
+    const [currentInfo, nextInfo] = await Promise.all([
+      LiveUpdate.getCurrentBundle(),
+      LiveUpdate.getNextBundle(),
+    ]);
+    const currentBundleId = currentInfo.bundleId ?? getFallbackBundleId();
+    const nextBundleId = nextInfo.bundleId ?? null;
 
-    const remote = (await res.json()) as Partial<RemoteVersionManifest>;
+    if (nextBundleId && nextBundleId !== currentBundleId) {
+      return setCached({
+        status: 'update-ready',
+        currentBundleId,
+        remoteBundleId: nextBundleId,
+        message: `Version ${nextBundleId} is downloaded and ready to apply.`,
+      });
+    }
+
+    return setCached({
+      status: 'up-to-date',
+      currentBundleId,
+      message: 'Tap Check for Updates to query GitHub Releases.',
+    });
+  } catch (err) {
+    return setCached({
+      status: 'offline-or-error',
+      currentBundleId: getFallbackBundleId(),
+      message: formatErrorMessage(err),
+    });
+  }
+}
+
+/**
+ * Checks GitHub Releases `version.json` natively via CapacitorHttp (bypasses Android WebView CORS
+ * without enabling global CapacitorHttp). Never throws so launch-time checks stay silent.
+ */
+export async function checkForOtaUpdate(): Promise<OtaCheckResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return setCached({
+      status: 'web',
+      currentBundleId: 'Web / Vercel',
+      message: 'Web app updates automatically via Vercel.',
+    });
+  }
+
+  let currentBundleId = getFallbackBundleId();
+  let nextBundleId: string | null = null;
+
+  try {
+    const [currentInfo, nextInfo] = await Promise.all([
+      LiveUpdate.getCurrentBundle(),
+      LiveUpdate.getNextBundle(),
+    ]);
+    currentBundleId = currentInfo.bundleId ?? getFallbackBundleId();
+    nextBundleId = nextInfo.bundleId ?? null;
+  } catch {
+    // Keep fallback bundle ID and continue attempting version check
+  }
+
+  try {
+    const response = await CapacitorHttp.get({
+      url: `${VERSION_URL}?t=${Date.now()}`,
+      responseType: 'text',
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+
+    if (response.status < 200 || response.status >= 300) {
+      return setCached({
+        status: 'offline-or-error',
+        currentBundleId,
+        message: `Update check returned HTTP ${response.status}.`,
+      });
+    }
+
+    const parsed: unknown =
+      typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+    const remote = (parsed ?? {}) as Partial<RemoteVersionManifest>;
+
     if (
       typeof remote.bundleId !== 'string' ||
       !remote.bundleId.trim() ||
       typeof remote.url !== 'string' ||
       !remote.url.trim()
     ) {
-      return false;
+      return setCached({
+        status: 'offline-or-error',
+        currentBundleId,
+        message: 'Invalid version.json manifest from GitHub Releases.',
+      });
     }
 
-    const [currentInfo, nextInfo] = await Promise.all([
-      LiveUpdate.getCurrentBundle(),
-      LiveUpdate.getNextBundle(),
-    ]);
+    const remoteBundleId = remote.bundleId.trim();
+    const remoteUrl = remote.url.trim();
 
-    const currentBundleId =
-      currentInfo.bundleId ?? import.meta.env.VITE_BUNDLE_ID ?? 'builtin';
-    const nextBundleId = nextInfo.bundleId ?? null;
+    if (remoteBundleId === currentBundleId) {
+      return setCached({
+        status: 'up-to-date',
+        currentBundleId,
+        remoteBundleId,
+        message: 'You are on the latest version.',
+      });
+    }
 
-    if (remote.bundleId === currentBundleId || remote.bundleId === nextBundleId) {
-      return false;
+    if (remoteBundleId === nextBundleId) {
+      return setCached({
+        status: 'update-ready',
+        currentBundleId,
+        remoteBundleId,
+        message: `Version ${remoteBundleId} is ready — restart to apply.`,
+      });
     }
 
     await LiveUpdate.downloadBundle({
       artifactType: 'zip',
-      bundleId: remote.bundleId,
-      url: remote.url,
+      bundleId: remoteBundleId,
+      url: remoteUrl,
     });
-    await LiveUpdate.setNextBundle({ bundleId: remote.bundleId });
-    return true;
-  } catch {
-    // Stay completely silent on offline / timeout / release-not-yet-published errors
-    return false;
-  } finally {
-    window.clearTimeout(timeoutId);
+    await LiveUpdate.setNextBundle({ bundleId: remoteBundleId });
+
+    return setCached({
+      status: 'update-ready',
+      currentBundleId,
+      remoteBundleId,
+      message: `Version ${remoteBundleId} downloaded — restart to apply.`,
+    });
+  } catch (err) {
+    return setCached({
+      status: 'offline-or-error',
+      currentBundleId,
+      message: formatErrorMessage(err),
+    });
   }
 }
 

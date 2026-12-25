@@ -32,8 +32,8 @@ const AppShell: React.FC = () => {
     let active = true;
     void (async () => {
       await initLiveUpdate();
-      const hasUpdate = await checkForOtaUpdate();
-      if (active && hasUpdate) {
+      const result = await checkForOtaUpdate();
+      if (active && result.status === 'update-ready') {
         setOtaReady(true);
       }
     })();

@@ -1,14 +1,42 @@
-import React, { useEffect, useRef } from 'react';
-import { SlidersHorizontal, Waves, Smartphone, AudioWaveform } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { SlidersHorizontal, Waves, Smartphone, AudioWaveform, RefreshCw, Download } from 'lucide-react';
 import { ALL_SA_OPTIONS, midiToNoteName } from '../music/swaras';
 import { sensitivityToRmsThreshold } from '../audio/pitchDetector';
 import { useApp } from '../context/AppContext';
 import { RangeFinder } from '../components/RangeFinder';
 import { MicStatusBanner } from '../components/MicStatusBanner';
+import {
+  applyOtaUpdate,
+  checkForOtaUpdate,
+  getOtaStatus,
+  type OtaCheckResult,
+} from '../services/otaUpdater';
 
 export const SettingsPage: React.FC = () => {
   const { settings, updateSettings, micStatus, subscribePitch } = useApp();
   const levelBarRef = useRef<HTMLDivElement | null>(null);
+  const [otaStatus, setOtaStatus] = useState<OtaCheckResult | null>(null);
+  const [checkingOta, setCheckingOta] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getOtaStatus().then((status) => {
+      if (active) setOtaStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    setCheckingOta(true);
+    try {
+      const result = await checkForOtaUpdate();
+      setOtaStatus(result);
+    } finally {
+      setCheckingOta(false);
+    }
+  };
 
   // Live RMS input meter for easy noise-gate calibration
   useEffect(() => {
@@ -202,6 +230,72 @@ export const SettingsPage: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* App Updates Card */}
+      <div className="studio-card rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-100">
+            <Download className="h-4 w-4 text-amber-400" />
+            App Updates
+          </h2>
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-300 ring-1 ring-white/[0.08]">
+            {otaStatus?.currentBundleId ?? 'Checking…'}
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2 text-xs">
+            <span
+              className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                otaStatus?.status === 'update-ready'
+                  ? 'bg-emerald-400'
+                  : otaStatus?.status === 'offline-or-error'
+                  ? 'bg-amber-400'
+                  : 'bg-sky-400'
+              }`}
+            />
+            <div className="min-w-0">
+              <p className="font-medium text-slate-200">
+                {otaStatus?.status === 'update-ready'
+                  ? 'Update ready to install'
+                  : otaStatus?.status === 'offline-or-error'
+                  ? 'Update check failed'
+                  : otaStatus?.status === 'web'
+                  ? 'Running on Web / Vercel'
+                  : 'Up to date'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {otaStatus?.message ?? 'Ready to check GitHub Releases for OTA updates.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn-check-ota-updates"
+              disabled={checkingOta}
+              onClick={() => void handleCheckUpdates()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/[0.1] bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingOta ? 'animate-spin' : ''}`} />
+              {checkingOta ? 'Checking…' : 'Check for Updates'}
+            </button>
+
+            {otaStatus?.status === 'update-ready' && (
+              <button
+                type="button"
+                id="btn-restart-apply-ota"
+                onClick={() => void applyOtaUpdate()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Restart to Apply Update
+              </button>
+            )}
           </div>
         </div>
       </div>
