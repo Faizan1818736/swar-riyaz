@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Maximize2,
   Mic,
   MicOff,
+  Pause,
+  Play,
   RotateCcw,
   Volume2,
-  Award,
-  Sparkles,
 } from 'lucide-react';
 import type { PitchSample } from '../types';
 import { COURSE_CHAPTERS, type CourseLesson } from '../data/lessons';
@@ -22,9 +21,20 @@ import {
   localizeClassicalText,
   midiToNoteName,
 } from '../music/swaras';
+import {
+  BRICK_TOLERANCE_CENTS,
+  BrickAccuracyBuffer,
+  VocalTakeAccumulator,
+  type TargetBrick,
+  type VocalTakeScore,
+  type WeakNoteEntry,
+} from '../services/vocalScoring';
 import { harmoniumSynth } from '../services/harmoniumSynth';
 import { useApp } from '../context/AppContext';
 import { PitchGraph } from './PitchGraph';
+import { MelodyMinimap } from './MelodyMinimap';
+import { CinemaFullscreen } from './CinemaFullscreen';
+import { Scorecard } from './Scorecard';
 import { MicStatusBanner } from './MicStatusBanner';
 import { SwaraGlyph } from './SwaraGlyph';
 
@@ -37,10 +47,16 @@ interface LessonPlayerProps {
   onBack: () => void;
 }
 
-const REFERENCE_KEY_ID = 9999; // Dedicated harmonium voice ID for lesson cues
-const REFERENCE_NOTE_MS = 1400; // ~1.4s gentle reference tone
-const GRACE_PAUSE_MS = 240; // Brief grace pause so 1-frame glitches don't wipe hold progress
-const ADVANCE_DELAY_MS = 380; // Crisp pause before advancing to next step
+type LessonMode = 'runway' | 'hold';
+
+const REFERENCE_KEY_ID = 9999;
+const REFERENCE_NOTE_MS = 1200;
+const MIC_GATE_AFTER_AUDIO_MS = 180; // 180ms post-audio mic gate to prevent speaker feedback hits
+const GRACE_PAUSE_MS = 200; // 200ms hold-decay grace pause
+const ADVANCE_DELAY_MS = 320;
+const LEAD_IN_MS = 1200;
+const GAP_BETWEEN_BRICKS_MS = 220;
+const SPEED_OPTIONS = [0.7, 1.0, 1.25] as const;
 
 export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   lesson,
@@ -70,17 +86,104 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     [lesson.chapter]
   );
 
+  // Drill mode: Brick Runway (default) vs Hold & Wait step runner
+  const [mode, setMode] = useState<LessonMode>('runway');
+  const [speed, setSpeed] = useState<number>(1.0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [liveOnPitchPct, setLiveOnPitchPct] = useState<number | null>(null);
+  const [scorecard, setScorecard] = useState<VocalTakeScore | null>(null);
+  const [weakDrillNote, setWeakDrillNote] = useState<WeakNoteEntry | null>(null);
+
+  // Hold & Wait mode state
   const [stepIdx, setStepIdx] = useState(0);
   const [completedSteps, setCompletedSteps] = useState<Set<number>>(() => new Set());
-  const [holdProgress, setHoldProgress] = useState(0); // 0..1
+  const [holdProgress, setHoldProgress] = useState(0);
   const [holdElapsedSec, setHoldElapsedSec] = useState(0);
   const [liveCents, setLiveCents] = useState<number | null>(null);
   const [isLockedIn, setIsLockedIn] = useState(false);
-  const [lessonFinished, setLessonFinished] = useState(false);
 
-  const pillContainerRef = useRef<HTMLDivElement | null>(null);
-  const activePillRef = useRef<HTMLButtonElement | null>(null);
+  // Cue state updated gently (~10 Hz) when active brick changes
+  const [cueState, setCueState] = useState<{ primary: string; secondary: string | null }>({
+    primary: '',
+    secondary: null,
+  });
 
+  // Build flat rectangular TargetBricks from the lesson (or a focused weak-note drill)
+  const { bricks, totalDurationMs } = useMemo(() => {
+    const stepsToUse = weakDrillNote
+      ? [
+          {
+            semitoneOffset: weakDrillNote.semitoneOffset,
+            holdSec: 3.5,
+            swara: weakDrillNote.swaraShort,
+            hint: `Focus drill: lock ${weakDrillNote.westernNote} steady within ±28¢`,
+          },
+          {
+            semitoneOffset: weakDrillNote.semitoneOffset,
+            holdSec: 3.5,
+            swara: weakDrillNote.swaraShort,
+            hint: 'Repeat once more with relaxed breath.',
+          },
+        ]
+      : lesson.steps;
+
+    const list: TargetBrick[] = [];
+    let cursorMs = LEAD_IN_MS;
+
+    stepsToUse.forEach((st, idx) => {
+      const midi = Math.max(36, Math.min(84, settings.rootSaMidi + st.semitoneOffset));
+      const sw = getSwaraForMidi(midi, settings.rootSaMidi);
+      const durMs = Math.max(700, Math.round(st.holdSec * 1000));
+      list.push({
+        id: `${lesson.id}-b-${idx}`,
+        startMs: cursorMs,
+        endMs: cursorMs + durMs,
+        midi,
+        semitoneOffset: st.semitoneOffset,
+        westernNote: sw.westernNote,
+        swaraShort: st.swara || sw.short,
+        octave: sw.octave,
+        hint: st.hint,
+      });
+      cursorMs += durMs + GAP_BETWEEN_BRICKS_MS;
+    });
+
+    return {
+      bricks: list,
+      totalDurationMs: cursorMs + 600,
+    };
+  }, [lesson, settings.rootSaMidi, weakDrillNote]);
+
+  // Ref-based mutable clocks & scoring buffers (zero per-frame React re-renders!)
+  const runwayTimeMsRef = useRef(0);
+  const accuracyBufferRef = useRef(new BrickAccuracyBuffer(totalDurationMs));
+  const accumulatorRef = useRef(new VocalTakeAccumulator());
+  const micGateUntilRef = useRef(0); // performance.now() timestamp until which speaker audio is gated
+  const playingRef = useRef(isPlaying);
+  playingRef.current = isPlaying;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const modeRef = useRef<LessonMode>(mode);
+  modeRef.current = mode;
+  const bricksRef = useRef(bricks);
+  bricksRef.current = bricks;
+  const totalDurationRef = useRef(totalDurationMs);
+  totalDurationRef.current = totalDurationMs;
+  const saFreqRef = useRef(saFreq);
+  saFreqRef.current = saFreq;
+  const tuningRef = useRef(settings.tuningSystem);
+  tuningRef.current = settings.tuningSystem;
+  const rootSaMidiRef = useRef(settings.rootSaMidi);
+  rootSaMidiRef.current = settings.rootSaMidi;
+  const lessonRef = useRef(lesson);
+  lessonRef.current = lesson;
+  const classicalRef = useRef(classical);
+  classicalRef.current = classical;
+
+  // Hold mode refs
+  const stepIdxRef = useRef(stepIdx);
+  stepIdxRef.current = stepIdx;
   const holdAccumMsRef = useRef(0);
   const graceAccumMsRef = useRef(0);
   const lastFrameMsRef = useRef<number | null>(null);
@@ -88,21 +191,12 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   const refNoteTimerRef = useRef<number | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
+  const pillContainerRef = useRef<HTMLDivElement | null>(null);
+  const activePillRef = useRef<HTMLButtonElement | null>(null);
+  const lastCueKeyRef = useRef('');
 
-  const stepIdxRef = useRef(stepIdx);
-  stepIdxRef.current = stepIdx;
-  const lessonRef = useRef(lesson);
-  lessonRef.current = lesson;
-  const saFreqRef = useRef(saFreq);
-  saFreqRef.current = saFreq;
-  const tuningRef = useRef(settings.tuningSystem);
-  tuningRef.current = settings.tuningSystem;
-  const finishedRef = useRef(lessonFinished);
-  finishedRef.current = lessonFinished;
-
-  // Keep harmonium volume gently balanced with the app reference volume slider
   useEffect(() => {
-    harmoniumSynth.setVolume(Math.max(0.25, settings.referenceVolume));
+    harmoniumSynth.setVolume(Math.max(0.28, settings.referenceVolume));
   }, [settings.referenceVolume]);
 
   const stopRefNote = useCallback(() => {
@@ -110,7 +204,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       window.clearTimeout(refNoteTimerRef.current);
       refNoteTimerRef.current = null;
     }
-    harmoniumSynth.noteOff(REFERENCE_KEY_ID, 0.14);
+    harmoniumSynth.noteOff(REFERENCE_KEY_ID, 0.1);
   }, []);
 
   const clearTimersAndAudio = useCallback(() => {
@@ -130,171 +224,228 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   const playHearNote = useCallback(
     async (semitoneOffset: number, durationMs = REFERENCE_NOTE_MS) => {
       stopRefNote();
+      // Activate 180ms post-audio mic gate so speaker tone never triggers false hits
+      micGateUntilRef.current = performance.now() + durationMs + MIC_GATE_AFTER_AUDIO_MS;
       const freq = getStepFrequency(semitoneOffset);
       try {
         await harmoniumSynth.noteOn(REFERENCE_KEY_ID, freq);
       } catch {
+        micGateUntilRef.current = 0;
         return;
       }
       refNoteTimerRef.current = window.setTimeout(() => {
         refNoteTimerRef.current = null;
-        harmoniumSynth.noteOff(REFERENCE_KEY_ID, 0.24);
+        harmoniumSynth.noteOff(REFERENCE_KEY_ID, 0.18);
+        micGateUntilRef.current = Math.max(
+          micGateUntilRef.current,
+          performance.now() + MIC_GATE_AFTER_AUDIO_MS
+        );
       }, durationMs);
     },
     [getStepFrequency, stopRefNote]
   );
 
-  // Reset cleanly whenever lesson changes
+  const resetRunwayTake = useCallback(
+    (autoPlay = false) => {
+      clearTimersAndAudio();
+      clearPitchHistory();
+      runwayTimeMsRef.current = 0;
+      accuracyBufferRef.current.reset(totalDurationRef.current);
+      accumulatorRef.current.reset();
+      lastCueKeyRef.current = '';
+      setScorecard(null);
+      setLiveOnPitchPct(null);
+      setIsPlaying(autoPlay);
+    },
+    [clearTimersAndAudio, clearPitchHistory]
+  );
+
+  const finishRunwayTake = useCallback(() => {
+    setIsPlaying(false);
+    stopRefNote();
+    const score = accumulatorRef.current.finalize({
+      sourceId: weakDrillNote ? `weak-${weakDrillNote.westernNote}` : lessonRef.current.id,
+      sourceType: 'lesson',
+      title: weakDrillNote
+        ? `Weak Note Drill: ${weakDrillNote.westernNote}`
+        : localizeClassicalText(lessonRef.current.title, classicalRef.current),
+      rootSaMidi: rootSaMidiRef.current,
+    });
+    setScorecard(score);
+    if (!weakDrillNote) {
+      onComplete(lessonRef.current.id);
+    }
+    void playSuccessChime().catch(() => undefined);
+  }, [onComplete, playSuccessChime, stopRefNote, weakDrillNote]);
+
+  // Strict cleanup & reset whenever lesson changes
   useEffect(() => {
     clearTimersAndAudio();
     clearPitchHistory();
+    setWeakDrillNote(null);
+    runwayTimeMsRef.current = 0;
+    accuracyBufferRef.current.reset(totalDurationMs);
+    accumulatorRef.current.reset();
+    lastCueKeyRef.current = '';
+    setIsPlaying(false);
+    setScorecard(null);
+    setLiveOnPitchPct(null);
     setStepIdx(0);
     setCompletedSteps(new Set());
     setHoldProgress(0);
     setHoldElapsedSec(0);
     setLiveCents(null);
     setIsLockedIn(false);
-    setLessonFinished(false);
     holdAccumMsRef.current = 0;
     graceAccumMsRef.current = 0;
     lastFrameMsRef.current = null;
     stepDoneLockRef.current = false;
-  }, [lesson.id, clearTimersAndAudio, clearPitchHistory]);
+  }, [lesson.id, clearTimersAndAudio, clearPitchHistory, totalDurationMs]);
 
-  // Clean up audio, timers, and mic stream on unmount or backgrounding
+  // Unmount & background visibility cleanup
   useEffect(() => {
     isMountedRef.current = true;
-    const onVisibilityChange = () => {
+    const onHidden = () => {
       if (document.visibilityState === 'hidden') {
+        setIsPlaying(false);
         clearTimersAndAudio();
         stopMic();
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
       isMountedRef.current = false;
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('visibilitychange', onHidden);
       clearTimersAndAudio();
       harmoniumSynth.stopAll();
       stopMic();
     };
   }, [clearTimersAndAudio, stopMic]);
 
-  // Smoothly auto-scroll the active note pill into view
-  useEffect(() => {
-    const container = pillContainerRef.current;
-    const pill = activePillRef.current;
-    if (!container || !pill) return;
-    const targetLeft = pill.offsetLeft - container.clientWidth / 2 + pill.offsetWidth / 2;
-    container.scrollTo({
-      left: Math.max(0, targetLeft),
-      behavior: 'smooth',
-    });
-  }, [stepIdx, lesson.id]);
+  // Sync active brick cue text helper
+  const updateCueForTime = useCallback((tMs: number) => {
+    const list = bricksRef.current;
+    if (list.length === 0) return;
 
-  const jumpToStep = useCallback(
-    (idx: number) => {
-      if (advanceTimerRef.current !== null) {
-        window.clearTimeout(advanceTimerRef.current);
-        advanceTimerRef.current = null;
+    let activeIdx = list.findIndex((b) => tMs >= b.startMs && tMs <= b.endMs);
+    if (activeIdx === -1) {
+      activeIdx = list.findIndex((b) => b.startMs > tMs);
+    }
+
+    let primary = '';
+    let secondary: string | null = null;
+    if (activeIdx >= 0) {
+      const curr = list[activeIdx];
+      const isUpcoming = tMs < curr.startMs;
+      const noteLabel = classicalRef.current
+        ? `${curr.swaraShort} · ${curr.westernNote}`
+        : curr.westernNote;
+      primary = isUpcoming ? `Get ready: ${noteLabel}` : `Hold ${noteLabel}`;
+      const next = list[activeIdx + 1];
+      if (next) {
+        const nextLabel = classicalRef.current
+          ? `${next.swaraShort} · ${next.westernNote}`
+          : next.westernNote;
+        const arrow = next.midi > curr.midi ? '↑ Step Up' : next.midi < curr.midi ? '↓ Step Down' : '→ Repeat';
+        secondary = `Next: ${nextLabel} · ${arrow}`;
       }
-      const clamped = Math.max(0, Math.min(lesson.steps.length - 1, idx));
-      setStepIdx(clamped);
-      setLessonFinished(false);
-      setHoldProgress(0);
-      setHoldElapsedSec(0);
-      setLiveCents(null);
-      setIsLockedIn(false);
-      holdAccumMsRef.current = 0;
-      graceAccumMsRef.current = 0;
-      lastFrameMsRef.current = null;
-      stepDoneLockRef.current = false;
-    },
-    [lesson.steps.length]
-  );
+    } else {
+      primary = 'Finish strong!';
+      secondary = null;
+    }
 
-  const handleRestart = useCallback(() => {
-    clearTimersAndAudio();
-    clearPitchHistory();
-    setCompletedSteps(new Set());
-    jumpToStep(0);
-  }, [clearTimersAndAudio, clearPitchHistory, jumpToStep]);
+    const key = `${primary}|${secondary ?? ''}`;
+    if (key !== lastCueKeyRef.current) {
+      lastCueKeyRef.current = key;
+      setCueState({ primary, secondary });
+    }
+  }, []);
 
-  const handleStepComplete = useCallback(
-    (finishedIdx: number) => {
-      setCompletedSteps((prev) => {
-        const next = new Set(prev);
-        next.add(finishedIdx);
-        return next;
-      });
-      setHoldProgress(1);
-      setIsLockedIn(true);
+  // Runway 60 FPS playback clock loop
+  useEffect(() => {
+    if (mode !== 'runway') return;
 
-      const currentLesson = lessonRef.current;
-      const isLast = finishedIdx >= currentLesson.steps.length - 1;
+    let rafId = 0;
+    let lastTick = performance.now();
 
-      if (isLast) {
-        setLessonFinished(true);
-        stopRefNote();
-        onComplete(currentLesson.id);
-        void playSuccessChime().catch(() => undefined);
+    const tick = (now: number) => {
+      const dt = Math.min(80, Math.max(0, now - lastTick));
+      lastTick = now;
+
+      if (playingRef.current) {
+        const nextMs = runwayTimeMsRef.current + dt * speedRef.current;
+        if (nextMs >= totalDurationRef.current) {
+          runwayTimeMsRef.current = totalDurationRef.current;
+          finishRunwayTake();
+          return;
+        }
+        runwayTimeMsRef.current = nextMs;
+      }
+
+      updateCueForTime(runwayTimeMsRef.current);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [mode, finishRunwayTake, updateCueForTime]);
+
+  // Subscribe to live mic pitch for BOTH Brick Runway accuracy and Hold & Wait progress
+  useEffect(() => {
+    let lastUiMs = 0;
+    let lastRecordedSlice = -1;
+
+    return subscribePitch((sample: PitchSample) => {
+      const now = sample.time;
+      // Enforce 180ms post-audio mic gate so speaker cues never trigger false hits
+      const micGated = now < micGateUntilRef.current;
+
+      if (modeRef.current === 'runway') {
+        if (!playingRef.current || micGated) return;
+        const tMs = runwayTimeMsRef.current;
+        const activeBrick = bricksRef.current.find((b) => tMs >= b.startMs && tMs <= b.endMs);
+        if (!activeBrick) return;
+
+        const targetFreq = getStepFrequency(activeBrick.semitoneOffset);
+        const centsErr =
+          sample.frequency !== null && sample.frequency > 0
+            ? getCentsDifference(sample.frequency, targetFreq)
+            : null;
+        const hit = centsErr !== null && Math.abs(centsErr) <= BRICK_TOLERANCE_CENTS;
+
+        accuracyBufferRef.current.record(tMs, hit);
+
+        // Sample accumulator roughly every 40ms to keep stats balanced
+        const sliceBucket = Math.floor(tMs / 40);
+        if (sliceBucket !== lastRecordedSlice) {
+          lastRecordedSlice = sliceBucket;
+          accumulatorRef.current.addSample(activeBrick.midi, centsErr);
+          if (now - lastUiMs > 180) {
+            lastUiMs = now;
+            setLiveOnPitchPct(accumulatorRef.current.getLiveOnPitchPercent());
+          }
+        }
         return;
       }
 
-      void playSuccessChime().catch(() => undefined);
-      if (advanceTimerRef.current !== null) {
-        window.clearTimeout(advanceTimerRef.current);
-      }
-      advanceTimerRef.current = window.setTimeout(() => {
-        advanceTimerRef.current = null;
-        if (!isMountedRef.current) return;
-        const nextIdx = finishedIdx + 1;
-        setStepIdx(nextIdx);
-        setHoldProgress(0);
-        setHoldElapsedSec(0);
-        setLiveCents(null);
-        setIsLockedIn(false);
-        holdAccumMsRef.current = 0;
-        graceAccumMsRef.current = 0;
-        lastFrameMsRef.current = null;
-        stepDoneLockRef.current = false;
-        // Gently cue the next target note for 1.1s
-        const nextStep = lessonRef.current.steps[nextIdx];
-        if (nextStep) {
-          void playHearNote(nextStep.semitoneOffset, 1100);
-        }
-      }, ADVANCE_DELAY_MS);
-    },
-    [onComplete, playSuccessChime, playHearNote, stopRefNote]
-  );
+      // ─── Hold & Wait Step Runner Mode ───
+      if (scorecard || stepDoneLockRef.current || micGated) return;
+      const activeStep = lessonRef.current.steps[stepIdxRef.current];
+      if (!activeStep) return;
 
-  // Live pitch tracking loop with grace pause so 1-frame glitches don't wipe hold progress
-  useEffect(() => {
-    let lastUiUpdate = 0;
-
-    return subscribePitch((sample: PitchSample) => {
-      if (finishedRef.current || stepDoneLockRef.current) return;
-
-      const currentStep = lessonRef.current.steps[stepIdxRef.current];
-      if (!currentStep) return;
-
-      const now = sample.time;
       const dt =
         lastFrameMsRef.current !== null ? Math.min(80, Math.max(0, now - lastFrameMsRef.current)) : 16;
       lastFrameMsRef.current = now;
-
-      const targetMs = currentStep.holdSec * 1000;
-      const tolerance = lessonRef.current.toleranceCents;
+      const targetMs = activeStep.holdSec * 1000;
+      const tolerance = Math.max(BRICK_TOLERANCE_CENTS, lessonRef.current.toleranceCents);
 
       if (sample.frequency === null) {
         graceAccumMsRef.current += dt;
         if (graceAccumMsRef.current > GRACE_PAUSE_MS) {
-          // Gentle decay after grace period instead of instant wipe
-          holdAccumMsRef.current = Math.max(0, holdAccumMsRef.current - dt * 0.6);
+          holdAccumMsRef.current = Math.max(0, holdAccumMsRef.current - dt * 0.55);
         }
-        if (now - lastUiUpdate > 50) {
-          lastUiUpdate = now;
+        if (now - lastUiMs > 50) {
+          lastUiMs = now;
           setHoldProgress(Math.min(1, holdAccumMsRef.current / targetMs));
           setHoldElapsedSec(holdAccumMsRef.current / 1000);
           setLiveCents(null);
@@ -303,7 +454,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         return;
       }
 
-      const targetFreq = getStepFrequency(currentStep.semitoneOffset);
+      const targetFreq = getStepFrequency(activeStep.semitoneOffset);
       const cents = getCentsDifference(sample.frequency, targetFreq);
       const inTune = Math.abs(cents) <= tolerance;
 
@@ -317,60 +468,189 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         }
       }
 
+      accumulatorRef.current.addSample(
+        rootSaMidiRef.current + activeStep.semitoneOffset,
+        cents
+      );
+
       if (holdAccumMsRef.current >= targetMs && !stepDoneLockRef.current) {
         stepDoneLockRef.current = true;
-        handleStepComplete(stepIdxRef.current);
+        const doneIdx = stepIdxRef.current;
+        setCompletedSteps((prev) => new Set(prev).add(doneIdx));
+        setHoldProgress(1);
+        setIsLockedIn(true);
+
+        if (doneIdx >= lessonRef.current.steps.length - 1) {
+          onComplete(lessonRef.current.id);
+          const sc = accumulatorRef.current.finalize({
+            sourceId: lessonRef.current.id,
+            sourceType: 'lesson',
+            title: localizeClassicalText(lessonRef.current.title, classicalRef.current),
+            rootSaMidi: rootSaMidiRef.current,
+          });
+          setScorecard(sc);
+          void playSuccessChime().catch(() => undefined);
+          return;
+        }
+
+        void playSuccessChime().catch(() => undefined);
+        advanceTimerRef.current = window.setTimeout(() => {
+          advanceTimerRef.current = null;
+          if (!isMountedRef.current) return;
+          const nextIdx = doneIdx + 1;
+          setStepIdx(nextIdx);
+          setHoldProgress(0);
+          setHoldElapsedSec(0);
+          setLiveCents(null);
+          setIsLockedIn(false);
+          holdAccumMsRef.current = 0;
+          graceAccumMsRef.current = 0;
+          lastFrameMsRef.current = null;
+          stepDoneLockRef.current = false;
+          const nextStep = lessonRef.current.steps[nextIdx];
+          if (nextStep) {
+            void playHearNote(nextStep.semitoneOffset, 950);
+          }
+        }, ADVANCE_DELAY_MS);
         return;
       }
 
-      if (now - lastUiUpdate > 50) {
-        lastUiUpdate = now;
+      if (now - lastUiMs > 50) {
+        lastUiMs = now;
         setHoldProgress(Math.min(1, holdAccumMsRef.current / targetMs));
         setHoldElapsedSec(holdAccumMsRef.current / 1000);
         setLiveCents(Math.round(cents));
         setIsLockedIn(inTune);
       }
     });
-  }, [subscribePitch, getStepFrequency, handleStepComplete]);
+  }, [subscribePitch, getStepFrequency, onComplete, playSuccessChime, playHearNote, scorecard]);
+
+  // Smoothly scroll active pill into view in Hold & Wait mode
+  useEffect(() => {
+    if (mode !== 'hold') return;
+    const container = pillContainerRef.current;
+    const pill = activePillRef.current;
+    if (!container || !pill) return;
+    const targetLeft = pill.offsetLeft - container.clientWidth / 2 + pill.offsetWidth / 2;
+    container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [stepIdx, mode]);
+
+  const handleTogglePlay = async () => {
+    if (isPlaying) {
+      setIsPlaying(false);
+      return;
+    }
+    if (micStatus !== 'active') {
+      await startMic().catch(() => false);
+    }
+    if (runwayTimeMsRef.current >= totalDurationMs - 100) {
+      resetRunwayTake(true);
+      return;
+    }
+    setScorecard(null);
+    setIsPlaying(true);
+  };
+
+  const handleSeek = (ms: number) => {
+    const clamped = Math.max(0, Math.min(totalDurationMs, ms));
+    runwayTimeMsRef.current = clamped;
+    updateCueForTime(clamped);
+    if (scorecard && clamped < totalDurationMs - 200) {
+      setScorecard(null);
+    }
+  };
+
+  const handleHearActiveNote = () => {
+    if (mode === 'runway') {
+      const tMs = runwayTimeMsRef.current;
+      const b =
+        bricks.find((item) => tMs >= item.startMs && tMs <= item.endMs) ??
+        bricks.find((item) => item.startMs > tMs) ??
+        bricks[0];
+      if (b) void playHearNote(b.semitoneOffset);
+    } else {
+      const st = lesson.steps[stepIdx] ?? lesson.steps[0];
+      void playHearNote(st.semitoneOffset);
+    }
+  };
+
+  const handleFixWeakNote = (note: WeakNoteEntry) => {
+    setWeakDrillNote(note);
+    setMode('runway');
+    setScorecard(null);
+    window.setTimeout(() => {
+      resetRunwayTake(false);
+      void playHearNote(note.semitoneOffset, 1000);
+    }, 30);
+  };
+
+  const jumpToStep = (idx: number) => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+    const clamped = Math.max(0, Math.min(lesson.steps.length - 1, idx));
+    setStepIdx(clamped);
+    setScorecard(null);
+    setHoldProgress(0);
+    setHoldElapsedSec(0);
+    setLiveCents(null);
+    setIsLockedIn(false);
+    holdAccumMsRef.current = 0;
+    graceAccumMsRef.current = 0;
+    lastFrameMsRef.current = null;
+    stepDoneLockRef.current = false;
+  };
 
   const currentStep = lesson.steps[stepIdx] ?? lesson.steps[0];
   const currentMidi = settings.rootSaMidi + currentStep.semitoneOffset;
   const currentSwaraInfo = getSwaraForMidi(currentMidi, settings.rootSaMidi);
   const currentTargetFreq = getStepFrequency(currentStep.semitoneOffset);
+  const titleText = weakDrillNote
+    ? `Fix Weak Note: ${weakDrillNote.westernNote}`
+    : localizeClassicalText(lesson.title, classical);
 
-  const ringRadius = 46;
+  const ringRadius = 44;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - holdProgress);
 
-  const formatTargetTitle = () => {
-    const localizedName = localizeClassicalText(currentSwaraInfo.name, classical);
-    if (labelMode === 'abc') return currentSwaraInfo.westernNote;
-    if (labelMode === 'swara') return localizedName;
-    return `${localizedName} · ${currentSwaraInfo.westernNote}`;
-  };
-
-  const centsGuidance = (() => {
-    if (lessonFinished) return 'Lesson complete — great pitch control!';
-    if (micStatus !== 'active') return 'Tap Start Mic, then sing and hold the note steady';
-    if (liveCents === null) return `Hold within ±${lesson.toleranceCents}¢ for ${currentStep.holdSec.toFixed(1)}s`;
-    if (isLockedIn) return 'On pitch! Keep your breath steady…';
-    return liveCents > 0 ? 'Slightly sharp — ease lower ↓' : 'Slightly flat — lift higher ↑';
-  })();
-
-  const handleToggleMic = async () => {
-    if (micStatus === 'active') {
-      stopMic();
-    } else {
-      await startMic();
-    }
-  };
-
-  const highlightLabel =
-    labelMode === 'abc'
-      ? currentSwaraInfo.westernNote
-      : labelMode === 'swara'
-      ? currentStep.swara
-      : `${currentStep.swara} · ${currentSwaraInfo.westernNote}`;
+  const fullscreenControls = (
+    <>
+      <span className="rounded-lg bg-[#0D1524] px-2 py-1 font-mono text-[11px] font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+        {liveOnPitchPct !== null ? `${liveOnPitchPct}% On Pitch` : '—'}
+      </span>
+      <button
+        type="button"
+        onClick={handleHearActiveNote}
+        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0D1524] px-2 text-[11px] font-semibold text-[#7DD3FC] ring-1 ring-[#1C2B45]"
+      >
+        <Volume2 className="h-3.5 w-3.5" />
+        Cue
+      </button>
+      <button
+        type="button"
+        onClick={() => void handleTogglePlay()}
+        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#38BDF8] px-2.5 text-[11px] font-semibold text-[#05080F]"
+      >
+        {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+        {isPlaying ? 'Pause' : 'Play'}
+      </button>
+      <div className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]">
+        {SPEED_OPTIONS.map((sp) => (
+          <button
+            key={sp}
+            type="button"
+            onClick={() => setSpeed(sp)}
+            className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+              speed === sp ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400'
+            }`}
+          >
+            {sp}x
+          </button>
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -380,6 +660,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           <button
             type="button"
             onClick={() => {
+              setIsPlaying(false);
               clearTimersAndAudio();
               stopMic();
               onBack();
@@ -392,330 +673,410 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7DD3FC]">
-                Ch {chapterMeta.id} · Lesson {lesson.number}
+                Stage {chapterMeta.id} · Lesson {lesson.number}
               </span>
-              {(isAlreadyCompleted || lessonFinished) && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#34D399]/15 px-2 py-0.5 text-[10px] font-semibold text-[#34D399] ring-1 ring-[#34D399]/35">
-                  <CheckCircle2 className="h-2.5 w-2.5" />
+              {isAlreadyCompleted && !weakDrillNote && (
+                <span className="rounded-full bg-[#34D399]/15 px-2 py-0.5 text-[10px] font-semibold text-[#34D399] ring-1 ring-[#34D399]/35">
                   Done
                 </span>
               )}
             </div>
             <h1 className="truncate font-display text-lg font-bold leading-tight text-slate-100">
-              {localizeClassicalText(lesson.title, classical)}
+              {titleText}
             </h1>
             <p className="truncate text-[11px] text-slate-400">
               {classical ? 'Sa' : 'Key'} = {midiToNoteName(settings.rootSaMidi)} · Tolerance ±
-              {lesson.toleranceCents}¢
+              {BRICK_TOLERANCE_CENTS}¢
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void toggleTanpura()}
-          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
-            tanpuraPlaying
-              ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
-              : 'bg-[#0D1524] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40'
-          }`}
-        >
-          {classical
-            ? tanpuraPlaying
-              ? 'Tanpura On'
-              : 'Tanpura Off'
-            : tanpuraPlaying
-            ? 'Drone On'
-            : 'Drone Off'}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Mode Toggle: Brick Runway | Hold & Wait */}
+          <div className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]">
+            <button
+              type="button"
+              id="btn-lesson-mode-runway"
+              onClick={() => {
+                setWeakDrillNote(null);
+                setMode('runway');
+                resetRunwayTake(false);
+              }}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                mode === 'runway'
+                  ? 'bg-[#38BDF8] text-[#05080F]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Brick Runway
+            </button>
+            <button
+              type="button"
+              id="btn-lesson-mode-hold"
+              onClick={() => {
+                setIsPlaying(false);
+                setWeakDrillNote(null);
+                setMode('hold');
+                jumpToStep(0);
+              }}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                mode === 'hold'
+                  ? 'bg-[#38BDF8] text-[#05080F]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Hold &amp; Wait
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void toggleTanpura()}
+            className={`inline-flex min-h-[34px] items-center rounded-xl px-2.5 text-xs font-semibold transition ${
+              tanpuraPlaying
+                ? 'bg-[#38BDF8]/20 text-[#7DD3FC] ring-1 ring-[#38BDF8]/50'
+                : 'bg-[#0D1524] text-slate-300 ring-1 ring-[#1C2B45] hover:border-[#38BDF8]/40'
+            }`}
+          >
+            {classical ? (tanpuraPlaying ? 'Tanpura On' : 'Tanpura') : tanpuraPlaying ? 'Drone On' : 'Drone'}
+          </button>
+        </div>
       </div>
 
       <MicStatusBanner compact />
 
-      {/* Horizontal Scrollable Note Pills */}
-      <div
-        ref={pillContainerRef}
-        className="flex items-center gap-1.5 overflow-x-auto pb-1.5 touch-pan-x"
-      >
-        {lesson.steps.map((s, idx) => {
-          const midi = settings.rootSaMidi + s.semitoneOffset;
-          const info = getSwaraForMidi(midi, settings.rootSaMidi);
-          const isCurrent = idx === stepIdx && !lessonFinished;
-          const isDone = completedSteps.has(idx);
+      {weakDrillNote && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-3 py-2 text-xs text-[#BAE6FD]">
+          <span>
+            Focused drill on <strong>{weakDrillNote.westernNote}</strong> (was{' '}
+            {weakDrillNote.accuracyPct}% on pitch)
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setWeakDrillNote(null);
+              resetRunwayTake(false);
+            }}
+            className="font-semibold text-[#38BDF8] hover:text-white"
+          >
+            Back to Lesson
+          </button>
+        </div>
+      )}
 
-          return (
-            <React.Fragment key={`${lesson.id}-step-${idx}`}>
-              <button
-                ref={isCurrent ? activePillRef : undefined}
-                type="button"
-                onClick={() => jumpToStep(idx)}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
-                  isCurrent
-                    ? 'border-[#38BDF8] bg-[#38BDF8] text-[#05080F] shadow-md shadow-[#38BDF8]/25'
-                    : isDone
-                    ? 'border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]'
-                    : 'border-[#1C2B45] bg-[#0D1524] text-slate-300 hover:border-[#38BDF8]/40'
-                }`}
-              >
-                {labelMode !== 'abc' && (
-                  <SwaraGlyph short={info.short} octave={info.octave} className="font-display" />
-                )}
-                {labelMode === 'both' && (
-                  <span className={isCurrent ? 'text-[#05080F]/60' : 'text-slate-500'}>·</span>
-                )}
-                {labelMode !== 'swara' && (
-                  <span className="font-mono text-[11px] opacity-90">{info.westernNote}</span>
-                )}
-                {isDone && <CheckCircle2 className="h-3.5 w-3.5 text-[#34D399]" />}
-              </button>
-              {idx < lesson.steps.length - 1 && (
-                <span className="shrink-0 text-[10px] text-slate-600">→</span>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
-
-      {/* Completed Banner */}
-      {lessonFinished && (
-        <div className="studio-card flex flex-col gap-3 rounded-2xl border-[#34D399]/35 bg-gradient-to-r from-[#34D399]/15 via-[#34D399]/8 to-transparent p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#34D399]/20 text-[#34D399] ring-1 ring-[#34D399]/40">
-              <Award className="h-5.5 w-5.5" />
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-emerald-200">
-                Lesson Completed!
-              </h2>
-              <p className="text-xs text-emerald-100/80">
-                Progress saved. Ready for the next step?
-              </p>
-            </div>
+      {/* ─── MODE 1: Minimalist Cinema Brick Runway (Default) ─── */}
+      {mode === 'runway' && (
+        <div className="flex flex-col gap-3">
+          <div className="overflow-hidden rounded-2xl border border-[#1C2B45] bg-black shadow-2xl">
+            <PitchGraph
+              scaleModeOverride={lesson.scaleMode}
+              targetBricks={bricks}
+              runwayTimeMsRef={runwayTimeMsRef}
+              accuracyBufferRef={accuracyBufferRef}
+              windowMs={5000}
+              heightClassName="h-[270px] sm:h-[320px]"
+              cuePrimary={cueState.primary}
+              cueSecondary={cueState.secondary}
+              showHud={false}
+              showZoomControls={false}
+            />
+            <MelodyMinimap
+              bricks={bricks}
+              durationMs={totalDurationMs}
+              currentTimeMsRef={runwayTimeMsRef}
+              accuracyBufferRef={accuracyBufferRef}
+              visibleWindowMs={5000}
+              playheadRatio={0.25}
+              onSeek={handleSeek}
+            />
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3.5 text-xs font-semibold text-slate-200 transition hover:border-[#38BDF8]/40"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Replay
-            </button>
-            {nextLesson ? (
+
+          {/* Compact Runway Transport Deck */}
+          <div className="studio-card flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                id="btn-next-lesson"
-                onClick={() => onSelectLesson(nextLesson)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#34D399] px-4 text-xs font-semibold text-[#05080F] shadow-lg shadow-[#34D399]/20 transition hover:bg-emerald-300"
+                id="btn-lesson-runway-play"
+                onClick={() => void handleTogglePlay()}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#38BDF8] px-4 text-sm font-semibold text-[#05080F] shadow-lg shadow-[#38BDF8]/25 transition hover:bg-[#7DD3FC]"
               >
-                Next Lesson
-                <ArrowRight className="h-3.5 w-3.5" />
+                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                {isPlaying ? 'Pause' : 'Start Runway'}
               </button>
-            ) : (
+
               <button
                 type="button"
-                onClick={() => {
-                  clearTimersAndAudio();
-                  stopMic();
-                  onBack();
-                }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#38BDF8] px-4 text-xs font-semibold text-[#05080F] transition hover:bg-[#7DD3FC]"
+                id="btn-lesson-hear-note"
+                onClick={handleHearActiveNote}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-[#7DD3FC] transition hover:border-[#38BDF8]/50"
               >
-                All Chapters
+                <Volume2 className="h-4 w-4" />
+                Hear Note
               </button>
-            )}
+
+              <button
+                type="button"
+                onClick={() => resetRunwayTake(false)}
+                className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-400 transition hover:text-[#7DD3FC]"
+                aria-label="Restart runway"
+                title="Restart"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Speed selector: 0.7x / 1.0x / 1.25x */}
+              <div className="inline-flex rounded-xl bg-[#05080F] p-0.5 ring-1 ring-[#1C2B45]">
+                {SPEED_OPTIONS.map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => setSpeed(sp)}
+                    className={`rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold transition ${
+                      speed === sp ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {sp}x
+                  </button>
+                ))}
+              </div>
+
+              <span className="rounded-lg bg-[#05080F] px-2.5 py-1.5 font-mono text-xs font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+                {liveOnPitchPct !== null ? `${liveOnPitchPct}%` : '—'}
+              </span>
+
+              <button
+                type="button"
+                id="btn-lesson-fullscreen"
+                onClick={() => setFullscreenOpen(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/20"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Fullscreen
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Big Active Target Card with Circular + Horizontal Hold Progress */}
-      <div className="studio-card rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            {/* Circular SVG Hold Ring */}
-            <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
-              <svg className="h-full w-full -rotate-90" viewBox="0 0 112 112">
-                <circle
-                  cx="56"
-                  cy="56"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="rgba(125,211,252,0.12)"
-                  strokeWidth="7"
-                />
-                <circle
-                  cx="56"
-                  cy="56"
-                  r={ringRadius}
-                  fill="none"
-                  stroke={isLockedIn || lessonFinished ? '#34D399' : '#38BDF8'}
-                  strokeWidth="7"
-                  strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringOffset}
-                  className="transition-[stroke-dashoffset] duration-75"
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                {labelMode === 'abc' ? (
-                  <span
-                    className={`font-mono text-2xl font-bold ${
-                      isLockedIn || lessonFinished ? 'text-[#34D399]' : 'text-[#7DD3FC]'
+      {/* ─── MODE 2: Hold & Wait Step Runner ─── */}
+      {mode === 'hold' && (
+        <div className="flex flex-col gap-3">
+          <div
+            ref={pillContainerRef}
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 touch-pan-x"
+          >
+            {lesson.steps.map((s, idx) => {
+              const midi = settings.rootSaMidi + s.semitoneOffset;
+              const info = getSwaraForMidi(midi, settings.rootSaMidi);
+              const isCurrent = idx === stepIdx && !scorecard;
+              const isDone = completedSteps.has(idx);
+              return (
+                <React.Fragment key={`${lesson.id}-step-${idx}`}>
+                  <button
+                    ref={isCurrent ? activePillRef : undefined}
+                    type="button"
+                    onClick={() => jumpToStep(idx)}
+                    className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition ${
+                      isCurrent
+                        ? 'border-[#38BDF8] bg-[#38BDF8] text-[#05080F]'
+                        : isDone
+                        ? 'border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]'
+                        : 'border-[#1C2B45] bg-[#0D1524] text-slate-300'
                     }`}
                   >
-                    {currentSwaraInfo.westernNote}
-                  </span>
-                ) : (
-                  <SwaraGlyph
-                    short={currentSwaraInfo.short}
-                    octave={currentSwaraInfo.octave}
-                    className={`font-display text-4xl font-bold ${
-                      isLockedIn || lessonFinished ? 'text-[#34D399]' : 'text-[#7DD3FC]'
-                    }`}
-                  />
-                )}
-                <span className="mt-1 font-mono text-[10px] text-slate-400">
-                  {Math.round(holdProgress * 100)}%
-                </span>
+                    {labelMode === 'both' || labelMode === 'swara' ? (
+                      <SwaraGlyph short={info.short} octave={info.octave} />
+                    ) : null}
+                    {labelMode === 'both' && <span className="opacity-50">·</span>}
+                    {labelMode !== 'swara' && (
+                      <span className="font-mono text-[11px]">{info.westernNote}</span>
+                    )}
+                  </button>
+                  {idx < lesson.steps.length - 1 && (
+                    <span className="shrink-0 text-[10px] text-slate-600">→</span>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          <div className="studio-card rounded-2xl p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
+                  <svg className="h-full w-full -rotate-90" viewBox="0 0 104 104">
+                    <circle
+                      cx="52"
+                      cy="52"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="rgba(125,211,252,0.12)"
+                      strokeWidth="7"
+                    />
+                    <circle
+                      cx="52"
+                      cy="52"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={isLockedIn ? '#34D399' : '#38BDF8'}
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                      className="transition-[stroke-dashoffset] duration-75"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span
+                      className={`font-mono text-xl font-bold ${
+                        isLockedIn ? 'text-[#34D399]' : 'text-[#7DD3FC]'
+                      }`}
+                    >
+                      {labelMode === 'swara' ? currentSwaraInfo.short : currentSwaraInfo.westernNote}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {Math.round(holdProgress * 100)}%
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                    Step {stepIdx + 1} of {lesson.steps.length}
+                  </p>
+                  <h2 className="font-display text-xl font-bold text-slate-100">
+                    Hold {currentSwaraInfo.westernNote}
+                    {classical ? ` · ${currentSwaraInfo.short}` : ''}
+                  </h2>
+                  <p className="font-mono text-xs text-slate-400">
+                    {currentTargetFreq.toFixed(1)} Hz · {holdElapsedSec.toFixed(1)}s /{' '}
+                    {currentStep.holdSec.toFixed(1)}s
+                  </p>
+                  {liveCents !== null && (
+                    <p
+                      className={`mt-1 text-xs font-semibold ${
+                        isLockedIn ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                      }`}
+                    >
+                      {isLockedIn
+                        ? 'On pitch — keep steady!'
+                        : liveCents > 0
+                        ? `+${liveCents}¢ sharp — ease lower`
+                        : `${liveCents}¢ flat — lift higher`}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void (micStatus === 'active' ? stopMic() : startMic())}
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold ${
+                    micStatus === 'active'
+                      ? 'bg-[#34D399]/15 text-[#34D399] ring-1 ring-[#34D399]/45'
+                      : 'bg-[#38BDF8] text-[#05080F]'
+                  }`}
+                >
+                  {micStatus === 'active' ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  {micStatus === 'active' ? 'Stop Mic' : 'Start Mic'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleHearActiveNote}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-[#7DD3FC]"
+                >
+                  <Volume2 className="h-4 w-4" />
+                  Hear Note
+                </button>
+                <button
+                  type="button"
+                  disabled={stepIdx === 0}
+                  onClick={() => jumpToStep(stepIdx - 1)}
+                  className="inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-300 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={stepIdx >= lesson.steps.length - 1}
+                  onClick={() => jumpToStep(stepIdx + 1)}
+                  className="inline-flex h-[40px] w-[36px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-300 disabled:opacity-40"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
             </div>
+          </div>
 
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Step {Math.min(stepIdx + 1, lesson.steps.length)} of {lesson.steps.length}
-              </p>
-              <h2 className="mt-0.5 font-display text-xl font-bold text-slate-100 sm:text-2xl">
-                {formatTargetTitle()}
-              </h2>
-              <p className="mt-0.5 font-mono text-xs text-slate-400">
-                {currentTargetFreq.toFixed(1)} Hz · Hold {currentStep.holdSec.toFixed(1)}s
-              </p>
-              {(currentStep.hint || chapterMeta.note) && (
-                <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed text-[#BAE6FD]">
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
-                  <span>
-                    {localizeClassicalText(currentStep.hint ?? chapterMeta.note ?? '', classical)}
-                  </span>
-                </p>
-              )}
+          <PitchGraph
+            scaleModeOverride={lesson.scaleMode}
+            highlightTargetSemi={currentStep.semitoneOffset}
+            highlightTargetLabel={currentSwaraInfo.westernNote}
+            heightClassName="h-[240px] sm:h-[280px]"
+          />
+        </div>
+      )}
+
+      {/* Post-Take Vocal Scorecard */}
+      {scorecard && (
+        <Scorecard
+          score={scorecard}
+          onReplay={() => {
+            if (mode === 'runway') resetRunwayTake(true);
+            else {
+              setCompletedSteps(new Set());
+              jumpToStep(0);
+            }
+          }}
+          onNext={
+            nextLesson && !weakDrillNote
+              ? () => {
+                  setScorecard(null);
+                  onSelectLesson(nextLesson);
+                }
+              : undefined
+          }
+          onFixWeakNote={handleFixWeakNote}
+        />
+      )}
+
+      {/* Fullscreen Horizontal (Landscape) Cinema Mode */}
+      <CinemaFullscreen
+        open={fullscreenOpen}
+        title={titleText}
+        onExit={() => setFullscreenOpen(false)}
+        controls={fullscreenControls}
+      >
+        {({ rotated }) => (
+          <>
+            <div className="min-h-0 flex-1">
+              <PitchGraph
+                scaleModeOverride={lesson.scaleMode}
+                targetBricks={bricks}
+                runwayTimeMsRef={runwayTimeMsRef}
+                accuracyBufferRef={accuracyBufferRef}
+                windowMs={5000}
+                cinemaMode
+                rotated={rotated}
+                cuePrimary={cueState.primary}
+                cueSecondary={cueState.secondary}
+              />
             </div>
-          </div>
-
-          <div className="flex w-full flex-col gap-1.5 sm:w-44 sm:text-right">
-            <span
-              className={`text-xs font-semibold ${
-                isLockedIn || lessonFinished
-                  ? 'text-[#34D399]'
-                  : liveCents !== null
-                  ? 'text-[#FBBF24]'
-                  : 'text-slate-400'
-              }`}
-            >
-              {centsGuidance}
-            </span>
-            {liveCents !== null && !lessonFinished && (
-              <span className="font-mono text-xs text-slate-400">
-                {liveCents >= 0 ? '+' : ''}
-                {liveCents}¢ from target
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Horizontal Hold Progress Bar */}
-        <div className="mt-4">
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#05080F] ring-1 ring-[#1C2B45]">
-            <div
-              className={`h-full rounded-full transition-[width] duration-75 ${
-                isLockedIn || lessonFinished
-                  ? 'bg-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.6)]'
-                  : 'bg-gradient-to-r from-[#38BDF8] to-[#34D399]'
-              }`}
-              style={{ width: `${Math.round(holdProgress * 100)}%` }}
+            <MelodyMinimap
+              bricks={bricks}
+              durationMs={totalDurationMs}
+              currentTimeMsRef={runwayTimeMsRef}
+              accuracyBufferRef={accuracyBufferRef}
+              visibleWindowMs={5000}
+              playheadRatio={0.25}
+              onSeek={handleSeek}
+              rotated={rotated}
             />
-          </div>
-          <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-500">
-            <span>{holdElapsedSec.toFixed(1)}s held</span>
-            <span>{currentStep.holdSec.toFixed(1)}s goal</span>
-          </div>
-        </div>
-
-        {/* Controls Row */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2B45] pt-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              id="btn-lesson-mic"
-              onClick={() => void handleToggleMic()}
-              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-sm font-semibold transition active:scale-[0.98] ${
-                micStatus === 'active'
-                  ? 'bg-[#34D399]/15 text-[#34D399] ring-1 ring-[#34D399]/45 hover:bg-[#34D399]/20'
-                  : 'bg-[#38BDF8] text-[#05080F] shadow-lg shadow-[#38BDF8]/25 hover:bg-[#7DD3FC]'
-              }`}
-            >
-              {micStatus === 'active' ? (
-                <>
-                  <MicOff className="h-4 w-4" />
-                  Stop Mic
-                </>
-              ) : (
-                <>
-                  <Mic className="h-4 w-4" />
-                  Start Mic
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="btn-lesson-hear-note"
-              onClick={() => void playHearNote(currentStep.semitoneOffset)}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3.5 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/20 active:scale-[0.98]"
-            >
-              <Volume2 className="h-4 w-4" />
-              Hear Note
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={stepIdx === 0}
-              onClick={() => jumpToStep(stepIdx - 1)}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-slate-200 transition hover:border-[#38BDF8]/40 disabled:opacity-40"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Prev
-            </button>
-            <button
-              type="button"
-              disabled={stepIdx >= lesson.steps.length - 1}
-              onClick={() => jumpToStep(stepIdx + 1)}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#1C2B45] bg-[#05080F] px-3 text-xs font-semibold text-slate-200 transition hover:border-[#38BDF8]/40 disabled:opacity-40"
-            >
-              Skip
-              <ChevronRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRestart}
-              title="Restart Lesson"
-              aria-label="Restart Lesson"
-              className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-xl border border-[#1C2B45] bg-[#05080F] text-slate-400 transition hover:border-[#38BDF8]/40 hover:text-[#7DD3FC]"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Live PitchGraph with Target Note Guide Line */}
-      <PitchGraph
-        scaleModeOverride={lesson.scaleMode}
-        highlightTargetSemi={lessonFinished ? null : currentStep.semitoneOffset}
-        highlightTargetLabel={lessonFinished ? null : highlightLabel}
-        heightClassName="h-[250px] sm:h-[300px]"
-      />
+          </>
+        )}
+      </CinemaFullscreen>
     </div>
   );
 };

@@ -95,14 +95,14 @@ export function getSwaraForMidi(midi: number, rootSaMidi: number): MidiSwaraInfo
   };
 }
 
-export type NoteLabelMode = 'both' | 'abc' | 'swara';
+export type NoteLabelMode = 'abc' | 'both' | 'swara' | 'minimal';
 
 const NOTE_LABEL_MODE_KEY = 'swarriyaz_note_label_mode_v1';
 
 export function loadNoteLabelMode(): NoteLabelMode {
   try {
     const raw = window.localStorage.getItem(NOTE_LABEL_MODE_KEY);
-    if (raw === 'both' || raw === 'abc' || raw === 'swara') return raw;
+    if (raw === 'abc' || raw === 'both' || raw === 'swara' || raw === 'minimal') return raw;
   } catch {
     // Ignore storage access errors
   }

@@ -5,7 +5,6 @@ import {
   formatOctaveLabel,
   getPitchZone,
   getSwaraForMidi,
-  getSwaraFrequency,
   loadNoteLabelMode,
   localizeClassicalText,
   midiToNoteName,
@@ -13,11 +12,18 @@ import {
   semitoneOffsetToWesternNote,
   type NoteLabelMode,
 } from '../music/swaras';
-import { getReferencePitchAtTime } from '../audio/pitchExtractor';
+import {
+  SLICE_MS,
+  segmentCurveToBricks,
+  type BrickAccuracyBuffer,
+  type TargetBrick,
+} from '../services/vocalScoring';
 import { useApp } from '../context/AppContext';
 
+export type { TargetBrick };
+
 export interface TargetNoteBlock {
-  startMs: number; // Relative to lesson timeline or performance.now()
+  startMs: number;
   endMs: number;
   semitone: number;
   octave: number;
@@ -28,66 +34,73 @@ export interface TargetNoteBlock {
 interface PitchGraphProps {
   /** Override active scale mode (e.g., lesson forces shuddha or all12) */
   scaleModeOverride?: ScaleMode;
-  /** Optional target blocks for Guided Lessons */
+  /** Optional explicit flat rectangular bricks for Lesson or Song runway mode */
+  targetBricks?: TargetBrick[] | null;
+  /** Legacy target blocks prop kept for backwards compatibility */
   targetBlocks?: TargetNoteBlock[];
   /** Current timeline timestamp in ms when playing a lesson */
   lessonTimeMs?: number | null;
+  /** Live mutable ref for song/lesson runway playback clock (60 FPS, zero React churn) */
+  runwayTimeMsRef?: React.MutableRefObject<number>;
+  /** Shared accuracy buffer painting passed brick portions mint (#34D399) vs coral (#E05252) */
+  accuracyBufferRef?: React.MutableRefObject<BrickAccuracyBuffer>;
   /** Whether to lock target block rendering to lesson timeline */
   isLessonPlaying?: boolean;
   /** Optional extracted reference singer pitch curve (Song Practice) */
   referenceCurve?: ReferencePitchPoint[] | null;
   /** Live mutable ref holding current song playback time in ms for 60fps sync */
   referenceTimeMsRef?: React.MutableRefObject<number>;
+  /** Visible time window across the runway in ms (default 5200ms in runway, 6500ms in practice) */
+  windowMs?: number;
   /** Hide live pitch trace and readout for ear-only practice (Blind Mode) */
   blindMode?: boolean;
   /** Height class for responsive canvas container */
   heightClassName?: string;
-  /** Show zoom/range toolbar (kept backwards-compatible) */
+  /** Show zoom/range toolbar */
   showZoomControls?: boolean;
   /** Show live HUD strip above graph */
   showHud?: boolean;
-  /** Optional default vertical zoom in semitones (kept for backwards compatibility) */
+  /** Strip outer card chrome, HUD, toolbar & legend for full-bleed cinema fullscreen */
+  cinemaMode?: boolean;
+  /** Set true when rendered inside CSS 90deg-rotated landscape fallback */
+  rotated?: boolean;
+  /** Lower-center cue overlay primary line (e.g., lyric or "Hold C#3") */
+  cuePrimary?: string | null;
+  /** Optional 0..1 progress highlighting prefix of primary cue in #38BDF8 */
+  cueProgress?: number;
+  /** Lower-center cue overlay secondary line (upcoming note or next lyric) */
+  cueSecondary?: string | null;
+  /** Optional default vertical zoom in semitones (backwards compatible) */
   defaultZoomSemitones?: number;
-  /** Optional target swara position (semitones from Sa) to draw a subtle guide line (Ear Trainer) */
+  /** Optional target note position (semitones from Sa) to draw a subtle guide line */
   highlightTargetSemi?: number | null;
   highlightTargetLabel?: string | null;
-}
-
-interface TargetCapsule {
-  startMs: number;
-  endMs: number;
-  midi: number;
-  westernNote: string;
-  swaraShort: string;
-  octave: number;
-  isAnchor: boolean;
+  /** Optional beat interval in ms for subtle vertical grid lines in runway mode */
+  beatIntervalMs?: number;
 }
 
 type RangePreset = 'fit' | '2oct' | '3oct' | 'full';
 
 const MIN_GRAPH_MIDI = 36; // C2
 const MAX_GRAPH_MIDI = 84; // C6
-const FULL_SPAN = MAX_GRAPH_MIDI - MIN_GRAPH_MIDI; // 48 semitones
+const FULL_SPAN = MAX_GRAPH_MIDI - MIN_GRAPH_MIDI;
 const MIN_SPAN = 12;
 const MAX_SPAN = 48;
 
-const TIME_WINDOW_MS = 6500;
-const PLAYHEAD_SONG = 0.32; // 32% from left -> 68% upcoming lookahead!
-const PLAYHEAD_LESSON = 0.34;
-const PLAYHEAD_RIYAZ = 0.78; // 78% from left -> wide recent pitch history!
+const DEFAULT_RUNWAY_WINDOW_MS = 5200;
+const DEFAULT_PRACTICE_WINDOW_MS = 6500;
+const PLAYHEAD_RUNWAY = 0.25; // ~25% from left in Song/Lesson cinema runway mode
+const PLAYHEAD_PRACTICE = 0.78; // Wide recent pitch history in free Practice mode
 
 const MAX_TIME_GAP_MS = 120;
-const MAX_PITCH_VELOCITY_ST_PER_SEC = 220; // Breaks octave glitches while preserving fast meend/gamak
-const CAPSULE_TOLERANCE_ST = 0.45;
-const CAPSULE_MIN_DURATION_MS = 90;
-const IN_SUR_CENTS = 20;
-
+const MAX_PITCH_VELOCITY_ST_PER_SEC = 220;
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 
 const LABEL_MODE_OPTIONS: Array<{ id: NoteLabelMode; label: string }> = [
   { id: 'abc', label: 'ABC' },
   { id: 'both', label: 'Both' },
   { id: 'swara', label: 'Swara' },
+  { id: 'minimal', label: 'Minimal' },
 ];
 
 const RANGE_PRESETS: Array<{ id: RangePreset; label: string }> = [
@@ -116,123 +129,129 @@ function clampViewport(centerMidi: number, spanSemi: number): { center: number; 
   return { center, span };
 }
 
-function percentile(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 60;
-  const idx = Math.floor(clamp(p, 0, 1) * (sorted.length - 1));
-  return sorted[idx];
-}
-
-/**
- * Segments consecutive voiced reference frames within ±0.45 semitones of the same
- * quantized MIDI note (minimum 90 ms) into Padhanisa-style horizontal Target Note Capsules.
- */
-function segmentReferenceCapsules(
-  curve: ReferencePitchPoint[] | null | undefined,
-  rootSaMidi: number
-): { capsules: TargetCapsule[]; p05Midi: number | null; p95Midi: number | null } {
-  if (!curve || curve.length === 0) {
-    return { capsules: [], p05Midi: null, p95Midi: null };
-  }
-
-  const voicedMidis: number[] = [];
-  const capsules: TargetCapsule[] = [];
-
-  let activeMidi: number | null = null;
-  let runStartMs = 0;
-  let runEndMs = 0;
-
-  const flushRun = () => {
-    if (activeMidi !== null && runEndMs - runStartMs >= CAPSULE_MIN_DURATION_MS) {
-      const clampedMidi = clamp(activeMidi, MIN_GRAPH_MIDI, MAX_GRAPH_MIDI);
-      const sw = getSwaraForMidi(clampedMidi, rootSaMidi);
-      capsules.push({
-        startMs: runStartMs,
-        endMs: runEndMs,
-        midi: clampedMidi,
-        westernNote: sw.westernNote,
-        swaraShort: sw.short,
-        octave: sw.octave,
-        isAnchor: sw.isAnchor,
-      });
-    }
-    activeMidi = null;
-  };
-
-  for (let i = 0; i < curve.length; i++) {
-    const pt = curve[i];
-    if (pt.frequency === null || !Number.isFinite(pt.frequency) || pt.frequency <= 0) {
-      flushRun();
-      continue;
-    }
-
-    const contMidi = freqToContinuousMidi(pt.frequency);
-    voicedMidis.push(contMidi);
-    const qMidi = Math.round(contMidi);
-
-    if (Math.abs(contMidi - qMidi) > CAPSULE_TOLERANCE_ST) {
-      flushRun();
-      continue;
-    }
-
-    if (activeMidi === qMidi && pt.timeMs - runEndMs <= MAX_TIME_GAP_MS) {
-      runEndMs = pt.timeMs;
-    } else {
-      flushRun();
-      activeMidi = qMidi;
-      runStartMs = pt.timeMs;
-      runEndMs = pt.timeMs;
-    }
-  }
-  flushRun();
-
-  if (voicedMidis.length === 0) {
-    return { capsules, p05Midi: null, p95Midi: null };
-  }
-
-  voicedMidis.sort((a, b) => a - b);
-  return {
-    capsules,
-    p05Midi: percentile(voicedMidis, 0.05),
-    p95Midi: percentile(voicedMidis, 0.95),
-  };
-}
-
-function getRiyazDefaultViewport(rootSaMidi: number): { center: number; span: number } {
-  // Biased upward around Sa: [Sa - 6, Sa + 24] (~G2 to C#5 when Sa = C#3)
+function getPracticeDefaultViewport(rootSaMidi: number): { center: number; span: number } {
   return clampViewport(rootSaMidi + 9, 30);
+}
+
+/** Fast allocation-free 5-value median helper for pitch jitter suppression */
+function median5(a: number, b: number, c: number, d: number, e: number): number {
+  const arr = [a, b, c, d, e];
+  for (let i = 1; i < 5; i++) {
+    const key = arr[i];
+    let j = i - 1;
+    while (j >= 0 && arr[j] > key) {
+      arr[j + 1] = arr[j];
+      j--;
+    }
+    arr[j + 1] = key;
+  }
+  return arr[2];
+}
+
+/** Computes 5-frame median MIDI at index `i` of a PitchSample history buffer */
+function getSmoothedMidiAt(history: PitchSample[], idx: number): number | null {
+  const curr = history[idx];
+  if (!curr || curr.frequency === null || curr.frequency <= 0) return null;
+
+  const vals: number[] = [];
+  for (let k = Math.max(0, idx - 2); k <= Math.min(history.length - 1, idx + 2); k++) {
+    const s = history[k];
+    if (s && s.frequency !== null && s.frequency > 0) {
+      const m = freqToContinuousMidi(s.frequency);
+      if (Number.isFinite(m)) vals.push(m);
+    }
+  }
+  if (vals.length === 0) return null;
+  if (vals.length === 5) return median5(vals[0], vals[1], vals[2], vals[3], vals[4]);
+  vals.sort((x, y) => x - y);
+  return vals[Math.floor(vals.length / 2)];
 }
 
 export const PitchGraph: React.FC<PitchGraphProps> = ({
   scaleModeOverride,
+  targetBricks = null,
   targetBlocks,
   lessonTimeMs = null,
-  isLessonPlaying = false,
+  runwayTimeMsRef,
+  accuracyBufferRef,
   referenceCurve = null,
   referenceTimeMsRef,
+  windowMs,
   blindMode = false,
   heightClassName = 'h-[320px] sm:h-[380px] lg:h-[440px]',
   showZoomControls = true,
   showHud = true,
+  cinemaMode = false,
+  rotated = false,
+  cuePrimary = null,
+  cueProgress,
+  cueSecondary = null,
   highlightTargetSemi = null,
   highlightTargetLabel = null,
+  beatIntervalMs = 1000,
 }) => {
-  const { settings, saFreq, pitchHistoryRef, micStatus } = useApp();
+  const { settings, pitchHistoryRef, micStatus } = useApp();
   const [labelMode, setLabelMode] = useState<NoteLabelMode>(() => loadNoteLabelMode());
-  const [activePreset, setActivePreset] = useState<RangePreset>(
-    referenceCurve && referenceCurve.length > 0 ? 'fit' : '3oct'
-  );
   const [autoFollow, setAutoFollow] = useState(true);
 
-  const hasSongCurve = Boolean(referenceCurve && referenceCurve.length > 0 && referenceTimeMsRef);
+  // Convert legacy targetBlocks or extracted referenceCurve into unified TargetBricks
+  const { activeBricks, rangeMinMidi, rangeMaxMidi } = useMemo(() => {
+    if (targetBricks && targetBricks.length > 0) {
+      let minM = Infinity;
+      let maxM = -Infinity;
+      for (const b of targetBricks) {
+        if (b.midi < minM) minM = b.midi;
+        if (b.midi > maxM) maxM = b.midi;
+      }
+      return { activeBricks: targetBricks, rangeMinMidi: minM, rangeMaxMidi: maxM };
+    }
+    if (targetBlocks && targetBlocks.length > 0) {
+      const converted: TargetBrick[] = targetBlocks.map((b, i) => {
+        const midi = settings.rootSaMidi + b.octave * 12 + b.semitone;
+        const sw = getSwaraForMidi(midi, settings.rootSaMidi);
+        return {
+          id: `tb-${i}`,
+          startMs: b.startMs,
+          endMs: b.endMs,
+          midi,
+          semitoneOffset: b.octave * 12 + b.semitone,
+          westernNote: sw.westernNote,
+          swaraShort: b.short || sw.short,
+          octave: sw.octave,
+          hint: b.label,
+        };
+      });
+      let minM = Infinity;
+      let maxM = -Infinity;
+      for (const b of converted) {
+        if (b.midi < minM) minM = b.midi;
+        if (b.midi > maxM) maxM = b.midi;
+      }
+      return { activeBricks: converted, rangeMinMidi: minM, rangeMaxMidi: maxM };
+    }
+    if (referenceCurve && referenceCurve.length > 0) {
+      const seg = segmentCurveToBricks(referenceCurve, settings.rootSaMidi);
+      return { activeBricks: seg.bricks, rangeMinMidi: seg.minMidi, rangeMaxMidi: seg.maxMidi };
+    }
+    return { activeBricks: [] as TargetBrick[], rangeMinMidi: null as number | null, rangeMaxMidi: null as number | null };
+  }, [targetBricks, targetBlocks, referenceCurve, settings.rootSaMidi]);
 
-  // Precompute Padhanisa target capsules & 5th-95th percentile range whenever song curve or Sa changes
-  const { capsules, p05Midi, p95Midi } = useMemo(
-    () => segmentReferenceCapsules(referenceCurve, settings.rootSaMidi),
-    [referenceCurve, settings.rootSaMidi]
+  const isRunwayMode = Boolean(
+    activeBricks.length > 0 || runwayTimeMsRef || referenceTimeMsRef || cinemaMode
   );
 
-  // Mutable viewport state in MIDI space (never triggers React re-renders per frame!)
-  const initialVp = getRiyazDefaultViewport(settings.rootSaMidi);
+  const [activePreset, setActivePreset] = useState<RangePreset>(isRunwayMode ? 'fit' : '3oct');
+
+  // Mutable viewport state in MIDI space (zero React re-renders per frame)
+  const initialVp = useMemo(() => {
+    if (isRunwayMode && rangeMinMidi !== null && rangeMaxMidi !== null) {
+      const low = rangeMinMidi - 3;
+      const high = rangeMaxMidi + 4;
+      return clampViewport((low + high) / 2, Math.max(14, high - low));
+    }
+    return getPracticeDefaultViewport(settings.rootSaMidi);
+  }, [isRunwayMode, rangeMinMidi, rangeMaxMidi, settings.rootSaMidi]);
+
   const viewCenterMidiRef = useRef(initialVp.center);
   const viewSpanSemiRef = useRef(initialVp.span);
   const targetCenterMidiRef = useRef(initialVp.center);
@@ -243,14 +262,14 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
   const gestureStartRef = useRef<{
     center: number;
     span: number;
-    midY: number;
+    midCoord: number;
     pinchDist: number | null;
   } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // Refs for HUD direct DOM updates (~20 Hz, zero React state per audio frame)
+  // Direct DOM refs for zero-re-render HUD updates (~20 Hz)
   const hudSwaraRef = useRef<HTMLSpanElement | null>(null);
   const hudOctaveDotTopRef = useRef<HTMLSpanElement | null>(null);
   const hudOctaveDotBottomRef = useRef<HTMLSpanElement | null>(null);
@@ -272,29 +291,15 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       let nextSpan: number;
 
       if (preset === 'fit') {
-        if (p05Midi !== null && p95Midi !== null) {
-          const low = p05Midi - 3;
-          const high = p95Midi + 4;
-          const span = Math.max(18, high - low);
+        if (rangeMinMidi !== null && rangeMaxMidi !== null) {
+          const low = rangeMinMidi - 3;
+          const high = rangeMaxMidi + 4;
+          nextSpan = Math.max(14, high - low);
           nextCenter = (low + high) / 2;
-          nextSpan = span;
         } else {
-          // Fit active vocal history if available, else default Riyaz range
-          const hist = pitchHistoryRef.current;
-          const voiced = hist
-            .filter((s) => s.frequency !== null && s.frequency > 0)
-            .map((s) => freqToContinuousMidi(s.frequency!));
-          if (voiced.length >= 8) {
-            voiced.sort((a, b) => a - b);
-            const low = percentile(voiced, 0.05) - 3;
-            const high = percentile(voiced, 0.95) + 4;
-            nextSpan = Math.max(18, high - low);
-            nextCenter = (low + high) / 2;
-          } else {
-            const def = getRiyazDefaultViewport(settings.rootSaMidi);
-            nextCenter = def.center;
-            nextSpan = def.span;
-          }
+          const def = getPracticeDefaultViewport(settings.rootSaMidi);
+          nextCenter = def.center;
+          nextSpan = def.span;
         }
       } else if (preset === '2oct') {
         nextSpan = 24;
@@ -303,7 +308,6 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         nextSpan = 36;
         nextCenter = settings.rootSaMidi + 12;
       } else {
-        // Full C2–C6 (48 semitones)
         nextSpan = FULL_SPAN;
         nextCenter = (MIN_GRAPH_MIDI + MAX_GRAPH_MIDI) / 2;
       }
@@ -315,87 +319,85 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         viewCenterMidiRef.current = clamped.center;
         viewSpanSemiRef.current = clamped.span;
       }
-      if (preset === 'fit') {
-        setAutoFollow(true);
-      }
+      if (preset === 'fit') setAutoFollow(true);
     },
-    [p05Midi, p95Midi, pitchHistoryRef, settings.rootSaMidi]
+    [rangeMinMidi, rangeMaxMidi, settings.rootSaMidi]
   );
 
-  // Auto-frame when a new song reference curve is loaded
-  const lastCurveRef = useRef<ReferencePitchPoint[] | null>(null);
-  useEffect(() => {
-    if (referenceCurve === lastCurveRef.current) return;
-    lastCurveRef.current = referenceCurve;
+  // Tightly auto-frame whenever a song or lesson brick set changes
+  const brickSignature =
+    activeBricks.length > 0
+      ? `${activeBricks.length}:${activeBricks[0].midi}:${activeBricks[activeBricks.length - 1].midi}:${Math.round(rangeMinMidi ?? 0)}:${Math.round(rangeMaxMidi ?? 0)}`
+      : '';
 
-    if (referenceCurve && referenceCurve.length > 0 && p05Midi !== null && p95Midi !== null) {
-      const low = p05Midi - 3;
-      const high = p95Midi + 4;
-      const clamped = clampViewport((low + high) / 2, Math.max(18, high - low));
+  useEffect(() => {
+    if (isRunwayMode && rangeMinMidi !== null && rangeMaxMidi !== null) {
+      const low = rangeMinMidi - 3;
+      const high = rangeMaxMidi + 4;
+      const clamped = clampViewport((low + high) / 2, Math.max(14, high - low));
       viewCenterMidiRef.current = clamped.center;
       viewSpanSemiRef.current = clamped.span;
       targetCenterMidiRef.current = clamped.center;
       targetSpanSemiRef.current = clamped.span;
       setActivePreset('fit');
       setAutoFollow(true);
-    } else if (!referenceCurve) {
-      const def = getRiyazDefaultViewport(settings.rootSaMidi);
+    } else if (!isRunwayMode && autoFollow) {
+      const def = getPracticeDefaultViewport(settings.rootSaMidi);
       targetCenterMidiRef.current = def.center;
       targetSpanSemiRef.current = def.span;
-      setActivePreset('3oct');
     }
-  }, [referenceCurve, p05Midi, p95Midi, settings.rootSaMidi]);
+  }, [brickSignature, isRunwayMode, rangeMinMidi, rangeMaxMidi, settings.rootSaMidi, autoFollow]);
 
-  // Gently recenter when Sa changes in Riyaz mode while autoFollow is on
-  useEffect(() => {
-    if (hasSongCurve || !autoFollow) return;
-    const def = getRiyazDefaultViewport(settings.rootSaMidi);
-    targetCenterMidiRef.current = def.center;
-    targetSpanSemiRef.current = def.span;
-  }, [settings.rootSaMidi, hasSongCurve, autoFollow]);
-
-  // Latest props captured in refs so rAF loop runs smoothly with zero restarts
+  // Capture latest props in ref so rAF loop stays locked at 60 FPS with zero restarts
   const propsRef = useRef({
-    saFreq,
     rootSaMidi: settings.rootSaMidi,
     showClassicalTerms: settings.showClassicalTerms,
     labelMode,
     tuningSystem: settings.tuningSystem as TuningSystem,
     scaleMode: (scaleModeOverride ?? settings.scaleMode) as ScaleMode,
-    targetBlocks,
+    activeBricks,
+    isRunwayMode,
+    cinemaMode,
     lessonTimeMs,
-    isLessonPlaying,
-    referenceCurve,
+    runwayTimeMsRef,
     referenceTimeMsRef,
-    capsules,
+    accuracyBufferRef,
+    windowMs: windowMs ?? (isRunwayMode ? DEFAULT_RUNWAY_WINDOW_MS : DEFAULT_PRACTICE_WINDOW_MS),
     blindMode,
     micStatus,
     autoFollow,
     highlightTargetSemi,
     highlightTargetLabel,
+    beatIntervalMs,
+    rotated,
   });
 
   propsRef.current = {
-    saFreq,
     rootSaMidi: settings.rootSaMidi,
     showClassicalTerms: settings.showClassicalTerms,
     labelMode,
     tuningSystem: settings.tuningSystem,
     scaleMode: scaleModeOverride ?? settings.scaleMode,
-    targetBlocks,
+    activeBricks,
+    isRunwayMode,
+    cinemaMode,
     lessonTimeMs,
-    isLessonPlaying,
-    referenceCurve,
+    runwayTimeMsRef,
     referenceTimeMsRef,
-    capsules,
+    accuracyBufferRef,
+    windowMs: windowMs ?? (isRunwayMode ? DEFAULT_RUNWAY_WINDOW_MS : DEFAULT_PRACTICE_WINDOW_MS),
     blindMode,
     micStatus,
     autoFollow,
     highlightTargetSemi,
     highlightTargetLabel,
+    beatIntervalMs,
+    rotated,
   };
 
-  // Pointer handlers for 1-finger vertical pan & 2-finger pinch zoom
+  // Pointer vertical-axis helper honoring CSS 90deg rotation fallback
+  const getVerticalCoord = (pt: { x: number; y: number }) => (propsRef.current.rotated ? -pt.x : pt.y);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -407,15 +409,17 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       gestureStartRef.current = {
         center: targetCenterMidiRef.current,
         span: targetSpanSemiRef.current,
-        midY: pts[0].y,
+        midCoord: getVerticalCoord(pts[0]),
         pinchDist: null,
       };
     } else if (pts.length >= 2) {
+      const c0 = getVerticalCoord(pts[0]);
+      const c1 = getVerticalCoord(pts[1]);
       gestureStartRef.current = {
         center: targetCenterMidiRef.current,
         span: targetSpanSemiRef.current,
-        midY: (pts[0].y + pts[1].y) / 2,
-        pinchDist: Math.max(10, Math.abs(pts[0].y - pts[1].y)),
+        midCoord: (c0 + c1) / 2,
+        pinchDist: Math.max(10, Math.abs(c0 - c1)),
       };
     }
   };
@@ -431,7 +435,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     const start = gestureStartRef.current;
 
     if (pts.length === 1) {
-      const dy = pts[0].y - start.midY;
+      const dy = getVerticalCoord(pts[0]) - start.midCoord;
       if (Math.abs(dy) > 3) {
         setAutoFollow(false);
         const deltaMidi = (dy / height) * start.span;
@@ -440,11 +444,13 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         viewCenterMidiRef.current = clamped.center;
       }
     } else if (pts.length >= 2 && start.pinchDist !== null) {
-      const curDist = Math.max(10, Math.abs(pts[0].y - pts[1].y));
-      const curMidY = (pts[0].y + pts[1].y) / 2;
+      const c0 = getVerticalCoord(pts[0]);
+      const c1 = getVerticalCoord(pts[1]);
+      const curDist = Math.max(10, Math.abs(c0 - c1));
+      const curMid = (c0 + c1) / 2;
       const zoomRatio = start.pinchDist / curDist;
       const nextSpan = clamp(start.span * zoomRatio, MIN_SPAN, MAX_SPAN);
-      const dy = curMidY - start.midY;
+      const dy = curMid - start.midCoord;
       const deltaMidi = (dy / height) * nextSpan;
       const clamped = clampViewport(start.center + deltaMidi, nextSpan);
       targetSpanSemiRef.current = clamped.span;
@@ -462,7 +468,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       gestureStartRef.current = {
         center: targetCenterMidiRef.current,
         span: targetSpanSemiRef.current,
-        midY: pts[0].y,
+        midCoord: getVerticalCoord(pts[0]),
         pinchDist: null,
       };
     } else if (pts.length === 0) {
@@ -470,7 +476,6 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     }
   };
 
-  // Desktop mouse wheel pan/zoom support
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     setAutoFollow(false);
@@ -492,6 +497,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     }
   };
 
+  // Main 60 FPS Canvas Draw Loop (DPR capped at 2 for smooth Android WebView)
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -505,10 +511,10 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = container.clientWidth;
-      height = container.clientHeight;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
+      width = Math.max(1, container.clientWidth);
+      height = Math.max(1, container.clientHeight);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
@@ -522,64 +528,51 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     const draw = (now: number) => {
       const p = propsRef.current;
       const history = pitchHistoryRef.current;
-      const isLessonMode = Boolean(
-        p.targetBlocks && p.targetBlocks.length > 0 && p.lessonTimeMs !== null
-      );
-      const isSongMode = Boolean(
-        p.referenceCurve && p.referenceCurve.length > 0 && p.referenceTimeMsRef
-      );
-      const refTimeMs = isSongMode && p.referenceTimeMsRef ? p.referenceTimeMsRef.current : 0;
+      const runway = p.isRunwayMode;
 
-      // Dynamic left piano-roll gutter width by label mode
-      const labelGutter = p.labelMode === 'both' ? 62 : p.labelMode === 'abc' ? 40 : 30;
-      const scrollbarReserve = 6;
-      const plotW = Math.max(80, width - labelGutter - scrollbarReserve);
-      const playheadRatio = isSongMode
-        ? PLAYHEAD_SONG
-        : isLessonMode
-        ? PLAYHEAD_LESSON
-        : PLAYHEAD_RIYAZ;
+      const labelGutter =
+        p.labelMode === 'minimal'
+          ? 0
+          : p.labelMode === 'both'
+          ? 56
+          : p.labelMode === 'abc'
+          ? 38
+          : 28;
+      const plotW = Math.max(80, width - labelGutter);
+      const playheadRatio = runway ? PLAYHEAD_RUNWAY : PLAYHEAD_PRACTICE;
       const playheadX = labelGutter + plotW * playheadRatio;
-      const pixelsPerMs = plotW / TIME_WINDOW_MS;
+      const pixelsPerMs = plotW / Math.max(1500, p.windowMs);
 
-      const latest: PitchSample | undefined = history[history.length - 1];
+      // Determine current runway clock timestamp (if in Song/Lesson runway)
+      const currentRunwayMs = p.runwayTimeMsRef
+        ? p.runwayTimeMsRef.current
+        : p.referenceTimeMsRef
+        ? p.referenceTimeMsRef.current
+        : p.lessonTimeMs ?? 0;
 
-      // Auto-follow viewport vertically when enabled
-      if (p.autoFollow) {
+      const latestIdx = history.length - 1;
+      const latest: PitchSample | undefined = latestIdx >= 0 ? history[latestIdx] : undefined;
+      const smoothedLatestMidi =
+        latestIdx >= 0 && latest && now - latest.time < 200
+          ? getSmoothedMidiAt(history, latestIdx)
+          : null;
+
+      // Smooth vertical auto-follow in free Practice mode only (runway stays tightly framed)
+      if (!runway && p.autoFollow && smoothedLatestMidi !== null) {
         const curSpan = targetSpanSemiRef.current;
-        const margin = curSpan * 0.2;
-        let focusMidi: number | null = null;
-
-        if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null) {
-          const activeBlock = p.targetBlocks.find(
-            (b) => p.lessonTimeMs! >= b.startMs - 700 && p.lessonTimeMs! <= b.endMs + 400
-          );
-          if (activeBlock) {
-            focusMidi = p.rootSaMidi + activeBlock.octave * 12 + activeBlock.semitone;
-          }
-        } else if (isSongMode && p.referenceCurve) {
-          const activeRef = getReferencePitchAtTime(p.referenceCurve, refTimeMs);
-          if (activeRef && activeRef.frequency !== null) {
-            focusMidi = freqToContinuousMidi(activeRef.frequency);
-          }
-        } else if (latest && latest.frequency !== null && now - latest.time < 600) {
-          focusMidi = freqToContinuousMidi(latest.frequency);
+        const margin = curSpan * 0.22;
+        let desiredCenter = targetCenterMidiRef.current;
+        if (smoothedLatestMidi > desiredCenter + curSpan / 2 - margin) {
+          desiredCenter = smoothedLatestMidi - (curSpan / 2 - margin);
+        } else if (smoothedLatestMidi < desiredCenter - curSpan / 2 + margin) {
+          desiredCenter = smoothedLatestMidi + (curSpan / 2 - margin);
         }
-
-        if (focusMidi !== null) {
-          let desiredCenter = targetCenterMidiRef.current;
-          if (focusMidi > desiredCenter + curSpan / 2 - margin) {
-            desiredCenter = focusMidi - (curSpan / 2 - margin);
-          } else if (focusMidi < desiredCenter - curSpan / 2 + margin) {
-            desiredCenter = focusMidi + (curSpan / 2 - margin);
-          }
-          targetCenterMidiRef.current = clampViewport(desiredCenter, curSpan).center;
-        }
+        targetCenterMidiRef.current = clampViewport(desiredCenter, curSpan).center;
       }
 
-      // Smooth ease toward target viewport
-      viewSpanSemiRef.current += (targetSpanSemiRef.current - viewSpanSemiRef.current) * 0.16;
-      viewCenterMidiRef.current += (targetCenterMidiRef.current - viewCenterMidiRef.current) * 0.12;
+      // Ease viewport toward target
+      viewSpanSemiRef.current += (targetSpanSemiRef.current - viewSpanSemiRef.current) * 0.18;
+      viewCenterMidiRef.current += (targetCenterMidiRef.current - viewCenterMidiRef.current) * 0.14;
 
       const clampedVp = clampViewport(viewCenterMidiRef.current, viewSpanSemiRef.current);
       const spanSemi = clampedVp.span;
@@ -588,82 +581,74 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
       const maxMidi = centerMidi + spanSemi / 2;
       const pxPerSemitone = height / spanSemi;
 
-      const midiToY = (midi: number) => {
-        const ratio = (midi - minMidi) / (maxMidi - minMidi);
-        return height - ratio * height;
-      };
+      const midiToY = (midi: number) => height - ((midi - minMidi) / (maxMidi - minMidi)) * height;
 
-      const freqToY = (freq: number) => midiToY(freqToContinuousMidi(freq));
-
-      // ─── 1. Clear full canvas ───
-      ctx.fillStyle = '#05080F';
+      // ─── 1. Pure Deep Black Stage ───
+      ctx.fillStyle = p.cinemaMode || runway ? '#000000' : '#05080F';
       ctx.fillRect(0, 0, width, height);
 
-      // ─── 2. Piano-Roll Plot Region (STRICTLY clipped right of gutter) ───
+      // ─── 2. Right-side Plot Area (strictly clipped right of note strip) ───
       ctx.save();
       ctx.beginPath();
       ctx.rect(labelGutter, 0, width - labelGutter, height);
       ctx.clip();
 
-      const firstMidi = Math.max(MIN_GRAPH_MIDI, Math.floor(minMidi) - 1);
-      const lastMidi = Math.min(MAX_GRAPH_MIDI, Math.ceil(maxMidi) + 1);
+      if (runway) {
+        // Ultra-subtle vertical beat/second dividers ONLY (no horizontal clutter!)
+        const interval = Math.max(400, p.beatIntervalMs);
+        const startTimeMs = currentRunwayMs - (playheadX - labelGutter) / pixelsPerMs;
+        const endTimeMs = currentRunwayMs + (width - playheadX) / pixelsPerMs;
+        const firstLineMs = Math.floor(startTimeMs / interval) * interval;
 
-      for (let midi = firstMidi; midi <= lastMidi; midi++) {
-        const yCenter = midiToY(midi);
-        const yTop = yCenter - pxPerSemitone * 0.5;
-        const black = isBlackPitchClass(midi);
-        const pc = ((midi % 12) + 12) % 12;
-        const relSemi = midi - p.rootSaMidi;
-        const swaraSemi = ((relSemi % 12) + 12) % 12;
-        const isSa = swaraSemi === 0;
-        const isPa = swaraSemi === 7;
-        const isC = pc === 0;
-
-        // Alternating piano-roll lane band
-        ctx.fillStyle = isSa
-          ? 'rgba(56, 189, 248, 0.13)'
-          : black
-          ? '#05080F'
-          : '#0D1524';
-        ctx.fillRect(labelGutter, yTop, width - labelGutter, pxPerSemitone + 0.5);
-
-        // Lane separator line
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(labelGutter, yCenter);
-        ctx.lineTo(width, yCenter);
-        if (isSa) {
-          ctx.strokeStyle = 'rgba(125, 211, 252, 0.58)';
-          ctx.lineWidth = 1.3;
-        } else if (isPa) {
-          ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
-          ctx.lineWidth = 1;
-        } else if (isC) {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-          ctx.lineWidth = 1;
-        } else {
-          ctx.strokeStyle = 'rgba(28, 43, 69, 0.55)';
-          ctx.lineWidth = 0.7;
+        for (let t = firstLineMs; t <= endTimeMs; t += interval) {
+          if (t < 0) continue;
+          const x = playheadX + (t - currentRunwayMs) * pixelsPerMs;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, height);
         }
         ctx.stroke();
+      } else {
+        // Free Practice mode: subtle obsidian piano-roll lanes with ice-blue root/5th
+        const firstMidi = Math.max(MIN_GRAPH_MIDI, Math.floor(minMidi) - 1);
+        const lastMidi = Math.min(MAX_GRAPH_MIDI, Math.ceil(maxMidi) + 1);
+        for (let midi = firstMidi; midi <= lastMidi; midi++) {
+          const yCenter = midiToY(midi);
+          const yTop = yCenter - pxPerSemitone * 0.5;
+          const black = isBlackPitchClass(midi);
+          const swaraSemi = (((midi - p.rootSaMidi) % 12) + 12) % 12;
+          const isRoot = swaraSemi === 0;
+          const isFifth = swaraSemi === 7;
 
-        // Thin octave divider on bottom edge of C lane
-        if (isC) {
-          ctx.beginPath();
-          ctx.moveTo(labelGutter, yTop + pxPerSemitone);
-          ctx.lineTo(width, yTop + pxPerSemitone);
-          ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
+          ctx.fillStyle = isRoot
+            ? 'rgba(56, 189, 248, 0.11)'
+            : black
+            ? '#05080F'
+            : '#0B1220';
+          ctx.fillRect(labelGutter, yTop, width - labelGutter, pxPerSemitone + 0.5);
+
+          if (isRoot || isFifth) {
+            ctx.beginPath();
+            ctx.moveTo(labelGutter, yCenter);
+            ctx.lineTo(width, yCenter);
+            ctx.strokeStyle = isRoot
+              ? 'rgba(125, 211, 252, 0.5)'
+              : 'rgba(125, 211, 252, 0.2)';
+            ctx.lineWidth = isRoot ? 1.2 : 0.9;
+            ctx.stroke();
+          }
         }
       }
 
-      // Highlighted target note guide line (Ear Trainer / Lessons)
+      // Optional single target guide line (Hold & Wait / Ear Trainer)
       if (p.highlightTargetSemi !== null) {
         const targetMidi = p.rootSaMidi + p.highlightTargetSemi;
         const ty = midiToY(targetMidi);
         ctx.save();
         ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.6;
         ctx.setLineDash([6, 6]);
         ctx.beginPath();
         ctx.moveTo(labelGutter, ty);
@@ -671,7 +656,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.stroke();
         ctx.setLineDash([]);
         if (p.highlightTargetLabel) {
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.95)';
+          ctx.fillStyle = '#34D399';
           ctx.font = '600 10.5px "Inter", sans-serif';
           ctx.textAlign = 'right';
           ctx.textBaseline = 'bottom';
@@ -680,487 +665,343 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         ctx.restore();
       }
 
-      // Guided Lesson scrolling target blocks
-      if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null) {
-        const blockH = clamp(pxPerSemitone * 0.78, 16, 30);
-        for (const block of p.targetBlocks) {
-          const xStart = playheadX + (block.startMs - p.lessonTimeMs) * pixelsPerMs;
-          const xEnd = playheadX + (block.endMs - p.lessonTimeMs) * pixelsPerMs;
-          if (xEnd < labelGutter - 10 || xStart > width + 10) continue;
+      // ─── 3. Flat Sleek Target Bricks (Runway Mode) ───
+      if (runway && p.activeBricks.length > 0) {
+        const brickH = clamp(pxPerSemitone * 0.56, 10, 13);
+        const radius = 2;
+        const leftTime = currentRunwayMs - (playheadX - labelGutter) / pixelsPerMs - 200;
+        const rightTime = currentRunwayMs + (width - playheadX) / pixelsPerMs + 200;
+        const accBuf = p.accuracyBufferRef?.current;
 
-          const freq = getSwaraFrequency(block.semitone, block.octave, p.saFreq, p.tuningSystem);
-          const cy = freqToY(freq);
-          const bw = Math.max(8, xEnd - xStart - 2);
-          const by = cy - blockH / 2;
+        for (let i = 0; i < p.activeBricks.length; i++) {
+          const brick = p.activeBricks[i];
+          if (brick.endMs < leftTime) continue;
+          if (brick.startMs > rightTime) break;
 
-          const isActive = p.lessonTimeMs >= block.startMs && p.lessonTimeMs <= block.endMs;
-          const isPast = p.lessonTimeMs > block.endMs;
+          const xStart = playheadX + (brick.startMs - currentRunwayMs) * pixelsPerMs;
+          const xEnd = playheadX + (brick.endMs - currentRunwayMs) * pixelsPerMs;
+          const bw = Math.max(4, xEnd - xStart);
+          const cy = midiToY(brick.midi);
+          const by = cy - brickH / 2;
 
-          ctx.beginPath();
-          ctx.roundRect(xStart + 1, by, bw, blockH, blockH / 2);
-          if (isActive) {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.36)';
-            ctx.strokeStyle = '#7DD3FC';
-            ctx.lineWidth = 1.8;
-          } else if (isPast) {
-            ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-            ctx.lineWidth = 1;
-          } else {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
-            ctx.lineWidth = 1.25;
+          // Upcoming portion (right of playhead): bright VocaLab sky blue (#38BDF8)
+          if (xEnd > playheadX) {
+            const upX = Math.max(xStart, playheadX);
+            const upW = Math.max(0, xEnd - upX);
+            if (upW > 0.5) {
+              ctx.fillStyle = '#38BDF8';
+              ctx.beginPath();
+              ctx.roundRect(upX, by, upW, brickH, radius);
+              ctx.fill();
+            }
           }
-          ctx.fill();
-          ctx.stroke();
 
-          if (bw >= 30) {
-            const western = semitoneOffsetToWesternNote(
-              p.rootSaMidi,
-              block.octave * 12 + block.semitone
-            );
-            const label =
-              p.labelMode === 'abc'
-                ? western
-                : p.labelMode === 'both' && bw >= 50
-                ? `${block.short} ${western}`
-                : block.short;
-            ctx.fillStyle = isActive ? '#E0F2FE' : isPast ? 'rgba(203,213,225,0.5)' : '#e0f2fe';
-            ctx.font = '600 10px "Inter", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, xStart + 1 + bw / 2, cy + 0.5);
+          // Passed portion (left of playhead): dynamically split pixel-by-pixel by accuracy!
+          if (xStart < playheadX) {
+            const passEndMs = Math.min(brick.endMs, currentRunwayMs);
+            if (accBuf) {
+              // Clip to the brick's rounded-rect passed silhouette
+              ctx.save();
+              ctx.beginPath();
+              ctx.roundRect(xStart, by, Math.min(bw, playheadX - xStart), brickH, radius);
+              ctx.clip();
+
+              let runState: number | null = null;
+              let runStartMs = brick.startMs;
+
+              const flushRun = (endMs: number) => {
+                if (runState === null) return;
+                const rx1 = playheadX + (runStartMs - currentRunwayMs) * pixelsPerMs;
+                const rx2 = playheadX + (endMs - currentRunwayMs) * pixelsPerMs;
+                ctx.fillStyle = runState === 1 ? '#34D399' : '#E05252';
+                ctx.fillRect(rx1, by, Math.max(1, rx2 - rx1 + 0.6), brickH);
+              };
+
+              const startSlice = Math.max(brick.startMs, leftTime);
+              for (let ms = startSlice; ms < passEndMs; ms += SLICE_MS) {
+                const state = accBuf.getSlice(ms) === 1 ? 1 : -1;
+                if (runState === null) {
+                  runState = state;
+                  runStartMs = ms;
+                } else if (state !== runState) {
+                  flushRun(ms);
+                  runState = state;
+                  runStartMs = ms;
+                }
+              }
+              flushRun(passEndMs);
+              ctx.restore();
+            } else {
+              // No accuracy buffer yet: subtle muted passed sky blue
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+              ctx.beginPath();
+              ctx.roundRect(xStart, by, Math.min(bw, playheadX - xStart), brickH, radius);
+              ctx.fill();
+            }
           }
         }
       }
 
-      // ─── 3. Padhanisa Target Note Capsules (Song Mode) ───
-      if (isSongMode && p.capsules.length > 0) {
-        const capsuleH = clamp(pxPerSemitone * 0.78, 12, 16);
-        const radius = capsuleH / 2;
-        const leftTime = refTimeMs - (playheadX - labelGutter) / pixelsPerMs - 250;
-        const rightTime = refTimeMs + (width - playheadX) / pixelsPerMs + 250;
-        const liveMidi =
-          latest && latest.frequency !== null && now - latest.time < 200
-            ? freqToContinuousMidi(latest.frequency)
-            : null;
+      // ─── 4. Glowing Left-Offset Playhead (3px silver-white + soft left glow) ───
+      if (runway) {
+        const glowW = Math.min(110, plotW * 0.16);
+        const grad = ctx.createLinearGradient(playheadX - glowW, 0, playheadX, 0);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0.14)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(playheadX - glowW, 0, glowW, height);
 
-        // First pass: thin diagonal glide connectors for transitions
-        ctx.save();
-        ctx.lineWidth = 1.25;
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
-        for (let i = 1; i < p.capsules.length; i++) {
-          const prev = p.capsules[i - 1];
-          const curr = p.capsules[i];
-          if (curr.startMs < leftTime) continue;
-          if (prev.endMs > rightTime) break;
-          if (curr.startMs - prev.endMs > 260) continue;
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+        ctx.fillRect(playheadX - 1.5, 0, 3, height);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(playheadX, 0);
+        ctx.lineTo(playheadX, height);
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.36)';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
-          const x1 = playheadX + (prev.endMs - refTimeMs) * pixelsPerMs;
-          const x2 = playheadX + (curr.startMs - refTimeMs) * pixelsPerMs;
-          const y1 = midiToY(prev.midi);
-          const y2 = midiToY(curr.midi);
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
-        }
-        ctx.restore();
+      // ─── 5. Live Pitch Trail & White Cursor Dot (5-frame median smoothed) ───
+      if (!p.blindMode) {
+        const timeRef = now;
 
-        // Second pass: rounded horizontal capsule pill bars
-        for (let i = 0; i < p.capsules.length; i++) {
-          const cap = p.capsules[i];
-          if (cap.endMs < leftTime) continue;
-          if (cap.startMs > rightTime) break;
-
-          const xStart = playheadX + (cap.startMs - refTimeMs) * pixelsPerMs;
-          const xEnd = playheadX + (cap.endMs - refTimeMs) * pixelsPerMs;
-          const bw = Math.max(capsuleH * 0.9, xEnd - xStart);
-          const cy = midiToY(cap.midi);
-          const by = cy - capsuleH / 2;
-
-          const isActive = refTimeMs >= cap.startMs && refTimeMs <= cap.endMs;
-          const isPast = refTimeMs > cap.endMs;
-          const isInSur =
-            !p.blindMode &&
-            isActive &&
-            liveMidi !== null &&
-            Math.abs((liveMidi - cap.midi) * 100) <= IN_SUR_CENTS;
-
+        if (runway) {
+          // Delicate thin white trail (1.5–2px) curving left behind the playhead
           ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(xStart, by, bw, capsuleH, radius);
+          ctx.lineWidth = 1.8;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
+          ctx.shadowBlur = 5;
 
-          if (isInSur) {
-            ctx.fillStyle = 'rgba(52, 211, 153, 0.42)';
-            ctx.strokeStyle = '#34D399';
-            ctx.lineWidth = 1.8;
-            ctx.shadowColor = 'rgba(52, 211, 153, 0.72)';
-            ctx.shadowBlur = 14;
-          } else if (isActive) {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
-            ctx.lineWidth = 1.5;
-            ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-            ctx.shadowBlur = 10;
-          } else if (isPast) {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.32)';
-            ctx.lineWidth = 1;
-          } else {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
-            ctx.lineWidth = 1.25;
+          let pathOpen = false;
+          let prevTime = 0;
+          let prevMidi = 0;
+
+          ctx.beginPath();
+          for (let i = 0; i < history.length; i++) {
+            const curr = history[i];
+            const dtFromNow = timeRef - curr.time;
+            if (dtFromNow > p.windowMs * PLAYHEAD_RUNWAY + 150) continue;
+
+            const m = getSmoothedMidiAt(history, i);
+            if (m === null) {
+              pathOpen = false;
+              continue;
+            }
+
+            const x = playheadX - dtFromNow * pixelsPerMs;
+            if (x > playheadX) continue;
+            const y = midiToY(m);
+
+            if (!pathOpen) {
+              ctx.moveTo(x, y);
+              pathOpen = true;
+            } else {
+              const dtMs = curr.time - prevTime;
+              const vel = dtMs > 0 ? Math.abs(m - prevMidi) / (dtMs / 1000) : Infinity;
+              if (dtMs <= 0 || dtMs > MAX_TIME_GAP_MS || vel > MAX_PITCH_VELOCITY_ST_PER_SEC) {
+                ctx.moveTo(x, y);
+              } else {
+                ctx.lineTo(x, y);
+              }
+            }
+            prevTime = curr.time;
+            prevMidi = m;
           }
-          ctx.fill();
           ctx.stroke();
           ctx.restore();
 
-          // Small centered label inside wider capsules (>= 44px)
-          if (bw >= 44) {
-            const label =
-              p.labelMode === 'abc'
-                ? cap.westernNote
-                : p.labelMode === 'swara'
-                ? cap.swaraShort
-                : `${cap.swaraShort} ${cap.westernNote}`;
+          // Bright glowing white circular dot gliding along vertical playhead line
+          if (smoothedLatestMidi !== null) {
+            const yHead = midiToY(smoothedLatestMidi);
             ctx.save();
-            ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = isInSur
-              ? '#ecfdf5'
-              : isPast
-              ? 'rgba(224, 242, 254, 0.6)'
-              : '#f0f9ff';
-            ctx.fillText(label, xStart + bw / 2, cy + 0.5);
+            ctx.shadowColor = 'rgba(255, 255, 255, 0.85)';
+            ctx.shadowBlur = 16;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(playheadX, yHead, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        } else {
+          // Free Practice mode: color-coded feedback trace (mint / amber / coral)
+          for (let i = 1; i < history.length; i++) {
+            const prev = history[i - 1];
+            const curr = history[i];
+            if (prev.frequency === null || curr.frequency === null) continue;
+            const dtMs = curr.time - prev.time;
+            if (dtMs <= 0 || dtMs > MAX_TIME_GAP_MS) continue;
+            const prevM = getSmoothedMidiAt(history, i - 1);
+            const currM = getSmoothedMidiAt(history, i);
+            if (prevM === null || currM === null) continue;
+            const vel = Math.abs(currM - prevM) / (dtMs / 1000);
+            if (vel > MAX_PITCH_VELOCITY_ST_PER_SEC) continue;
+
+            const x1 = playheadX - (timeRef - prev.time) * pixelsPerMs;
+            const x2 = playheadX - (timeRef - curr.time) * pixelsPerMs;
+            if (x2 < labelGutter - 12 || x1 > width + 12) continue;
+
+            const evalAbsCents = curr.centsOffset !== null ? Math.abs(curr.centsOffset) : 100;
+            const zone = getPitchZone(evalAbsCents);
+            const ageRatio = clamp((x2 - labelGutter) / (plotW * 0.22), 0, 1);
+
+            ctx.save();
+            ctx.globalAlpha = 0.28 + 0.72 * ageRatio;
+            ctx.beginPath();
+            ctx.moveTo(x1, midiToY(prevM));
+            ctx.lineTo(x2, midiToY(currM));
+            ctx.strokeStyle = zone.color;
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            ctx.shadowColor = zone.glow;
+            ctx.shadowBlur = 9;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (smoothedLatestMidi !== null && latest) {
+            const yHead = midiToY(smoothedLatestMidi);
+            const zone = getPitchZone(Math.abs(latest.centsOffset ?? 100));
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(labelGutter, yHead);
+            ctx.lineTo(playheadX, yHead);
+            ctx.strokeStyle = zone.color;
+            ctx.globalAlpha = 0.42;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+
+            ctx.save();
+            ctx.shadowColor = zone.glow;
+            ctx.shadowBlur = 16;
+            ctx.fillStyle = zone.color;
+            ctx.beginPath();
+            ctx.arc(playheadX, yHead, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(playheadX, yHead, 2.3, 0, Math.PI * 2);
+            ctx.fill();
             ctx.restore();
           }
         }
       }
 
-      // ─── 4. Vertical "Now" Playhead Line ───
-      ctx.beginPath();
-      ctx.moveTo(playheadX, 0);
-      ctx.lineTo(playheadX, height);
-      ctx.strokeStyle =
-        isLessonMode || isSongMode
-          ? 'rgba(125, 211, 252, 0.72)'
-          : 'rgba(125, 211, 252, 0.36)';
-      ctx.lineWidth = isLessonMode || isSongMode ? 1.5 : 1.1;
-      ctx.setLineDash(isLessonMode || isSongMode ? [] : [4, 4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // ─── 5. Live Glowing Pitch Trace (Velocity-based spike breaking) ───
-      if (!p.blindMode) {
-        const timeRef = now;
-        for (let i = 1; i < history.length; i++) {
-          const prev = history[i - 1];
-          const curr = history[i];
-          if (
-            prev.semitonesFromSa === null ||
-            curr.semitonesFromSa === null ||
-            prev.frequency === null ||
-            curr.frequency === null
-          ) {
-            continue;
-          }
-
-          const dtMs = curr.time - prev.time;
-          if (dtMs <= 0 || dtMs > MAX_TIME_GAP_MS) continue;
-
-          const deltaSt = Math.abs(curr.semitonesFromSa - prev.semitonesFromSa);
-          const velocityStPerSec = deltaSt / (dtMs / 1000);
-          if (velocityStPerSec > MAX_PITCH_VELOCITY_ST_PER_SEC) continue;
-
-          const x1 = playheadX - (timeRef - prev.time) * pixelsPerMs;
-          const x2 = playheadX - (timeRef - curr.time) * pixelsPerMs;
-          if (x2 < labelGutter - 12 || x1 > width + 12) continue;
-
-          const y1 = freqToY(prev.frequency);
-          const y2 = freqToY(curr.frequency);
-
-          let evalAbsCents = curr.centsOffset !== null ? Math.abs(curr.centsOffset) : 100;
-          if (isLessonMode && p.targetBlocks && p.lessonTimeMs !== null) {
-            const sampleLessonTime = p.lessonTimeMs - (timeRef - curr.time);
-            const block = p.targetBlocks.find(
-              (b) => sampleLessonTime >= b.startMs && sampleLessonTime <= b.endMs
-            );
-            if (block) {
-              const targetFreq = getSwaraFrequency(
-                block.semitone,
-                block.octave,
-                p.saFreq,
-                p.tuningSystem
-              );
-              evalAbsCents = Math.abs(1200 * Math.log2(curr.frequency / targetFreq));
-            }
-          } else if (isSongMode && p.referenceCurve) {
-            const sampleSongTime = refTimeMs - (timeRef - curr.time);
-            const refPt = getReferencePitchAtTime(p.referenceCurve, sampleSongTime);
-            if (refPt && refPt.frequency !== null) {
-              evalAbsCents = Math.abs(1200 * Math.log2(curr.frequency / refPt.frequency));
-            }
-          }
-
-          const zone = getPitchZone(evalAbsCents);
-          const ageRatio = clamp((x2 - labelGutter) / (plotW * 0.22), 0, 1);
-
-          ctx.save();
-          ctx.globalAlpha = 0.28 + 0.72 * ageRatio;
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.strokeStyle = zone.color;
-          ctx.lineWidth = 3;
-          ctx.lineCap = 'round';
-          ctx.shadowColor = zone.glow;
-          ctx.shadowBlur = 9;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Live glowing head dot + horizontal dashed laser line left to Y-axis gutter
-        if (latest && latest.frequency !== null && now - latest.time < 180) {
-          const yHead = freqToY(latest.frequency);
-          const zone = getPitchZone(Math.abs(latest.centsOffset ?? 100));
-
-          // Dashed horizontal laser straight left to Y-axis
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(labelGutter, yHead);
-          ctx.lineTo(playheadX, yHead);
-          ctx.strokeStyle = zone.color;
-          ctx.globalAlpha = 0.45;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-
-          // Glowing head dot
-          ctx.save();
-          ctx.shadowColor = zone.glow;
-          ctx.shadowBlur = 16;
-          ctx.fillStyle = zone.color;
-          ctx.beginPath();
-          ctx.arc(playheadX, yHead, 6, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(playheadX, yHead, 2.3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-
-      // Thin 3px vertical viewport scrollbar on far right edge showing position in C2-C6
-      const trackX = width - 4;
-      const trackPad = 6;
-      const trackH = Math.max(20, height - trackPad * 2);
-      const thumbRatio = spanSemi / FULL_SPAN;
-      const thumbH = Math.max(18, trackH * thumbRatio);
-      const maxTopMidi = MAX_GRAPH_MIDI - spanSemi;
-      const scrollFrac =
-        maxTopMidi > MIN_GRAPH_MIDI
-          ? (MAX_GRAPH_MIDI - maxMidi) / (MAX_GRAPH_MIDI - MIN_GRAPH_MIDI - spanSemi)
-          : 0;
-      const thumbY = trackPad + clamp(scrollFrac, 0, 1) * (trackH - thumbH);
-
-      ctx.fillStyle = 'rgba(125, 211, 252, 0.14)';
-      ctx.beginPath();
-      ctx.roundRect(trackX, trackPad, 3, trackH, 1.5);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
-      ctx.beginPath();
-      ctx.roundRect(trackX, thumbY, 3, thumbH, 1.5);
-      ctx.fill();
-
       ctx.restore(); // End right-side plot clip
 
-      // ─── 6. Clipped Left Piano-Roll Gutter (Nothing may overlap it) ───
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, labelGutter, height);
-      ctx.clip();
+      // ─── 6. Ultra-Minimal Left Note Strip (hidden when Minimal) ───
+      if (labelGutter > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, labelGutter, height);
+        ctx.clip();
 
-      ctx.fillStyle = '#05080F';
-      ctx.fillRect(0, 0, labelGutter, height);
+        ctx.fillStyle = runway ? 'rgba(0, 0, 0, 0.85)' : '#05080F';
+        ctx.fillRect(0, 0, labelGutter, height);
 
-      // Tiny white/black key edge ticks on every semitone
-      for (let midi = firstMidi; midi <= lastMidi; midi++) {
-        const y = midiToY(midi);
-        const tickTop = y - pxPerSemitone * 0.5;
-        const black = isBlackPitchClass(midi);
-        ctx.fillStyle = black ? '#0D1524' : 'rgba(125, 211, 252, 0.18)';
-        ctx.fillRect(labelGutter - 5, tickTop + 0.5, 5, Math.max(1, pxPerSemitone - 1));
-      }
+        if (!runway) {
+          ctx.beginPath();
+          ctx.moveTo(labelGutter - 0.5, 0);
+          ctx.lineTo(labelGutter - 0.5, height);
+          ctx.strokeStyle = '#1C2B45';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
 
-      // Gutter right divider
-      ctx.beginPath();
-      ctx.moveTo(labelGutter - 0.5, 0);
-      ctx.lineTo(labelGutter - 0.5, height);
-      ctx.strokeStyle = '#1C2B45';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+        const firstMidi = Math.max(MIN_GRAPH_MIDI, Math.floor(minMidi) - 1);
+        const lastMidi = Math.min(MAX_GRAPH_MIDI, Math.ceil(maxMidi) + 1);
+        const drawnYs: number[] = [];
+        const canDrawAtY = (y: number, force = false) => {
+          if (y < 10 || y > height - 10) return false;
+          if (force) return true;
+          return drawnYs.every((prevY) => Math.abs(y - prevY) >= 13);
+        };
 
-      // Active Y-axis pointer highlight tick when voicing
-      if (
-        !p.blindMode &&
-        latest &&
-        latest.frequency !== null &&
-        now - latest.time < 200
-      ) {
-        const yActive = freqToY(latest.frequency);
-        const zone = getPitchZone(Math.abs(latest.centsOffset ?? 100));
-        ctx.fillStyle = zone.color;
-        ctx.fillRect(labelGutter - 4, yActive - 1.5, 4, 3);
-      }
+        ctx.textBaseline = 'middle';
 
-      // Zero-overlap label culling by pxPerSemitone
-      const labelTier =
-        pxPerSemitone >= 16 ? 'all12' : pxPerSemitone >= 9 ? 'shuddha' : 'anchors';
-      const drawnLabelYs: number[] = [];
-      const canDrawAtY = (y: number, force = false) => {
-        if (y < 9 || y > height - 9) return false;
-        if (force) return true;
-        return drawnLabelYs.every((prevY) => Math.abs(y - prevY) >= 11);
-      };
+        for (let pass = 0; pass < 2; pass++) {
+          for (let midi = firstMidi; midi <= lastMidi; midi++) {
+            const y = midiToY(midi);
+            const sw = getSwaraForMidi(midi, p.rootSaMidi);
+            const isC = ((midi % 12) + 12) % 12 === 0;
+            const isPriority = sw.semitone === 0 || isC;
+            if (pass === 0 && !isPriority) continue;
+            if (pass === 1 && isPriority) continue;
 
-      ctx.textBaseline = 'middle';
+            // Runway mode stays ultra-minimal: only octave C, Root, and 5th unless zoomed way in
+            const allowed = runway
+              ? sw.isAnchor || isC || (pxPerSemitone >= 22 && sw.isShuddha)
+              : pxPerSemitone >= 16
+              ? p.scaleMode === 'shuddha'
+                ? sw.isShuddha || isC
+                : true
+              : sw.isShuddha || isC;
+            if (!allowed) continue;
+            if (!canDrawAtY(y, pass === 0 && sw.semitone === 0)) continue;
+            drawnYs.push(y);
 
-      // Draw Root/5th and C anchors first so culling prioritizes them
-      for (let pass = 0; pass < 2; pass++) {
-        for (let midi = firstMidi; midi <= lastMidi; midi++) {
-          const y = midiToY(midi);
-          const sw = getSwaraForMidi(midi, p.rootSaMidi);
-          const pc = ((midi % 12) + 12) % 12;
-          const isC = pc === 0;
-          const isPriority = sw.isAnchor || (labelTier === 'anchors' && isC);
+            const color =
+              sw.semitone === 0
+                ? '#7DD3FC'
+                : sw.semitone === 7
+                ? 'rgba(125, 211, 252, 0.72)'
+                : runway
+                ? 'rgba(148, 163, 184, 0.42)'
+                : 'rgba(203, 213, 225, 0.75)';
 
-          if (pass === 0 && !isPriority) continue;
-          if (pass === 1 && isPriority) continue;
-
-          let allowed = false;
-          if (labelTier === 'all12') {
-            allowed = p.scaleMode === 'shuddha' ? sw.isShuddha || isC : true;
-          } else if (labelTier === 'shuddha') {
-            allowed = sw.isShuddha || !isBlackPitchClass(midi);
-          } else {
-            allowed = sw.semitone === 0 || isC;
-          }
-          if (!allowed) continue;
-          if (!canDrawAtY(y, pass === 0 && sw.semitone === 0)) continue;
-          drawnLabelYs.push(y);
-
-          const primaryFill =
-            sw.semitone === 0
-              ? '#7DD3FC'
-              : sw.semitone === 7
-              ? 'rgba(125, 211, 252, 0.82)'
-              : sw.isShuddha
-              ? 'rgba(226, 232, 240, 0.9)'
-              : 'rgba(148, 163, 184, 0.6)';
-          const secondaryFill =
-            sw.semitone === 0
-              ? 'rgba(125, 211, 252, 0.9)'
-              : sw.semitone === 7
-              ? 'rgba(125, 211, 252, 0.72)'
-              : 'rgba(148, 163, 184, 0.75)';
-
-          if (p.labelMode === 'both') {
-            const swaraX = 11;
-            ctx.fillStyle = primaryFill;
-            ctx.textAlign = 'center';
-            ctx.font = sw.isAnchor
-              ? '700 10.5px "Plus Jakarta Sans", "Inter", sans-serif'
-              : '600 10px "Inter", sans-serif';
-            ctx.fillText(sw.short, swaraX, y);
-
-            if (sw.octave >= 1) {
-              ctx.beginPath();
-              ctx.arc(swaraX, y - 7, 1.2, 0, Math.PI * 2);
-              ctx.fill();
-            } else if (sw.octave <= -1) {
-              ctx.beginPath();
-              ctx.arc(swaraX, y + 7, 1.2, 0, Math.PI * 2);
-              ctx.fill();
-            }
-
-            ctx.fillStyle = secondaryFill;
-            ctx.textAlign = 'right';
-            ctx.font = sw.isAnchor
-              ? '600 9.5px "JetBrains Mono", ui-monospace, monospace'
-              : '500 9px "JetBrains Mono", ui-monospace, monospace';
-            ctx.fillText(sw.westernNote, labelGutter - 8, y + 0.25);
-          } else if (p.labelMode === 'abc') {
-            ctx.fillStyle = primaryFill;
-            ctx.textAlign = 'center';
-            ctx.font = sw.isAnchor || isC
-              ? '700 10px "JetBrains Mono", ui-monospace, monospace'
-              : '500 9.5px "JetBrains Mono", ui-monospace, monospace';
-            ctx.fillText(sw.westernNote, (labelGutter - 5) * 0.5, y);
-          } else {
-            const lx = (labelGutter - 5) * 0.5;
-            ctx.fillStyle = primaryFill;
-            ctx.textAlign = 'center';
-            ctx.font = sw.isAnchor
-              ? '700 10.5px "Plus Jakarta Sans", "Inter", sans-serif'
-              : '500 10px "Inter", sans-serif';
-            ctx.fillText(sw.short, lx, y);
-            if (sw.octave >= 1) {
-              ctx.beginPath();
-              ctx.arc(lx, y - 7.5, 1.2, 0, Math.PI * 2);
-              ctx.fill();
-            } else if (sw.octave <= -1) {
-              ctx.beginPath();
-              ctx.arc(lx, y + 7.5, 1.2, 0, Math.PI * 2);
-              ctx.fill();
+            ctx.fillStyle = color;
+            if (p.labelMode === 'both') {
+              ctx.textAlign = 'left';
+              ctx.font = '600 9.5px "Inter", sans-serif';
+              ctx.fillText(sw.short, 6, y);
+              ctx.textAlign = 'right';
+              ctx.font = '500 9px "JetBrains Mono", ui-monospace, monospace';
+              ctx.fillText(sw.westernNote, labelGutter - 6, y);
+            } else if (p.labelMode === 'abc') {
+              ctx.textAlign = 'center';
+              ctx.font = sw.isAnchor
+                ? '700 9.5px "JetBrains Mono", ui-monospace, monospace'
+                : '500 9px "JetBrains Mono", ui-monospace, monospace';
+              ctx.fillText(sw.westernNote, labelGutter * 0.5, y);
+            } else {
+              ctx.textAlign = 'center';
+              ctx.font = '600 10px "Inter", sans-serif';
+              ctx.fillText(sw.short, labelGutter * 0.5, y);
             }
           }
         }
+        ctx.restore();
       }
 
-      ctx.restore(); // End left gutter clip
-
-      // ─── 7. Throttled live HUD DOM update (~20 Hz, zero React re-renders) ───
-      if (showHud && now - lastHudUpdate > 50) {
+      // ─── 7. Throttled HUD DOM update (~20 Hz) ───
+      if (showHud && !p.cinemaMode && now - lastHudUpdate > 50) {
         lastHudUpdate = now;
-        const isActiveSample =
-          latest &&
-          latest.frequency !== null &&
-          latest.nearestSwara !== null &&
-          now - latest.time < 220;
+        const isActive =
+          latest && latest.frequency !== null && latest.nearestSwara !== null && now - latest.time < 220;
 
         if (p.blindMode) {
           if (hudSwaraRef.current) {
             hudSwaraRef.current.textContent = '•';
-            hudSwaraRef.current.style.fontSize = '1.5rem';
-            hudSwaraRef.current.style.fontFamily = '';
             hudSwaraRef.current.style.color = '#94a3b8';
           }
-          if (hudOctaveDotTopRef.current) hudOctaveDotTopRef.current.style.opacity = '0';
-          if (hudOctaveDotBottomRef.current) hudOctaveDotBottomRef.current.style.opacity = '0';
           if (hudNameRef.current) hudNameRef.current.textContent = 'Blind Mode active';
           if (hudFreqRef.current) hudFreqRef.current.textContent = 'Hidden';
-          if (hudCentsRef.current) {
-            hudCentsRef.current.textContent = '—';
-            hudCentsRef.current.style.color = '#64748b';
-          }
+          if (hudCentsRef.current) hudCentsRef.current.textContent = '—';
           if (hudZoneRef.current) {
             hudZoneRef.current.textContent = 'Sing by ear';
             hudZoneRef.current.style.color = '#7DD3FC';
           }
-          if (hudNeedleRef.current) {
-            hudNeedleRef.current.style.left = '50%';
-            hudNeedleRef.current.style.backgroundColor = '#475569';
-            hudNeedleRef.current.style.opacity = '0.35';
-          }
-        } else if (isActiveSample && latest.nearestSwara && latest.frequency !== null) {
+        } else if (isActive && latest.nearestSwara && latest.frequency !== null) {
           const sw = latest.nearestSwara;
           const westernNote = semitoneOffsetToWesternNote(p.rootSaMidi, sw.absoluteSemitone);
           const octaveText = formatOctaveLabel(sw.octave, p.showClassicalTerms);
@@ -1169,7 +1010,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           const zone = getPitchZone(Math.abs(cents));
 
           if (hudSwaraRef.current) {
-            if (p.labelMode === 'abc') {
+            if (p.labelMode === 'abc' || p.labelMode === 'minimal') {
               hudSwaraRef.current.textContent = westernNote;
               hudSwaraRef.current.style.fontSize = '1.05rem';
               hudSwaraRef.current.style.fontFamily = '"JetBrains Mono", ui-monospace, monospace';
@@ -1182,26 +1023,23 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           }
           if (hudOctaveDotTopRef.current) {
             hudOctaveDotTopRef.current.style.opacity =
-              p.labelMode !== 'abc' && sw.octave >= 1 ? '1' : '0';
+              (p.labelMode === 'both' || p.labelMode === 'swara') && sw.octave >= 1 ? '1' : '0';
             hudOctaveDotTopRef.current.style.backgroundColor = zone.color;
           }
           if (hudOctaveDotBottomRef.current) {
             hudOctaveDotBottomRef.current.style.opacity =
-              p.labelMode !== 'abc' && sw.octave <= -1 ? '1' : '0';
+              (p.labelMode === 'both' || p.labelMode === 'swara') && sw.octave <= -1 ? '1' : '0';
             hudOctaveDotBottomRef.current.style.backgroundColor = zone.color;
           }
           if (hudNameRef.current) {
-            if (p.labelMode === 'both') {
-              hudNameRef.current.textContent = `${westernNote} · ${noteTitle} · ${octaveText}`;
-            } else if (p.labelMode === 'abc') {
-              hudNameRef.current.textContent = `${westernNote} · ${octaveText}`;
-            } else {
-              hudNameRef.current.textContent = `${noteTitle} · ${octaveText}`;
-            }
+            hudNameRef.current.textContent =
+              p.labelMode === 'both'
+                ? `${westernNote} · ${noteTitle} · ${octaveText}`
+                : p.labelMode === 'swara'
+                ? `${noteTitle} · ${octaveText}`
+                : `${westernNote} · ${octaveText}`;
           }
-          if (hudFreqRef.current) {
-            hudFreqRef.current.textContent = `${latest.frequency.toFixed(1)} Hz`;
-          }
+          if (hudFreqRef.current) hudFreqRef.current.textContent = `${latest.frequency.toFixed(1)} Hz`;
           if (hudCentsRef.current) {
             hudCentsRef.current.textContent = `${cents >= 0 ? '+' : ''}${cents}¢`;
             hudCentsRef.current.style.color = zone.color;
@@ -1211,8 +1049,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             hudZoneRef.current.style.color = zone.color;
           }
           if (hudNeedleRef.current) {
-            const clamped = clamp(sw.centsOffset, -50, 50);
-            const pct = 50 + (clamped / 50) * 46;
+            const pct = 50 + (clamp(sw.centsOffset, -50, 50) / 50) * 46;
             hudNeedleRef.current.style.left = `${pct}%`;
             hudNeedleRef.current.style.backgroundColor = zone.color;
             hudNeedleRef.current.style.opacity = '1';
@@ -1257,12 +1094,34 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
     };
   }, [pitchHistoryRef, showHud]);
 
-  const gutterCssPx = labelMode === 'both' ? 62 : labelMode === 'abc' ? 40 : 30;
+  const gutterCssPx =
+    labelMode === 'minimal' ? 0 : labelMode === 'both' ? 56 : labelMode === 'abc' ? 38 : 28;
+
+  // Render primary cue with optional word/progress highlight in #38BDF8
+  const renderPrimaryCue = () => {
+    if (!cuePrimary) return null;
+    if (cueProgress === undefined || cueProgress <= 0) {
+      return <span>{cuePrimary}</span>;
+    }
+    const splitIdx = Math.round(clamp(cueProgress, 0, 1) * cuePrimary.length);
+    return (
+      <>
+        <span className="text-[#38BDF8]">{cuePrimary.slice(0, splitIdx)}</span>
+        <span className="text-white">{cuePrimary.slice(splitIdx)}</span>
+      </>
+    );
+  };
 
   return (
-    <div className="studio-card relative overflow-hidden rounded-2xl">
+    <div
+      className={
+        cinemaMode
+          ? 'relative flex h-full w-full flex-col overflow-hidden bg-black'
+          : 'studio-card relative overflow-hidden rounded-2xl'
+      }
+    >
       {/* Live Pitch Readout HUD */}
-      {showHud && (
+      {showHud && !cinemaMode && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#1C2B45] bg-[#0D1524] px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#05080F] ring-1 ring-[#1C2B45]">
@@ -1284,10 +1143,7 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
 
             <div className="min-w-0">
               <div className="flex items-baseline gap-2">
-                <span
-                  ref={hudNameRef}
-                  className="truncate text-sm font-semibold text-slate-200"
-                >
+                <span ref={hudNameRef} className="truncate text-sm font-semibold text-slate-200">
                   {micStatus === 'active' ? 'Listening for voice…' : 'Mic paused'}
                 </span>
               </div>
@@ -1301,7 +1157,6 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
             </div>
           </div>
 
-          {/* Cents Deviation Meter (Flat ← 0 → Sharp) */}
           <div className="flex w-full items-center gap-2 sm:w-48">
             <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
               Flat
@@ -1325,76 +1180,78 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         </div>
       )}
 
-      {/* Slim Toolbar ABOVE Canvas (outside drawing area) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2B45] bg-[#05080F] px-3 py-1.5">
-        {/* Label Mode: ABC | Both | Swara */}
-        <div
-          className="inline-flex shrink-0 rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
-          role="group"
-          aria-label="Note label format"
-        >
-          {LABEL_MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              id={`btn-label-mode-${opt.id}`}
-              onClick={() => handleLabelModeChange(opt.id)}
-              className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
-                labelMode === opt.id
-                  ? 'bg-[#38BDF8] text-[#05080F]'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Range Presets + Auto-Follow */}
-        {showZoomControls && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div
-              className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
-              role="group"
-              aria-label="Vertical range presets"
-            >
-              {RANGE_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  id={`btn-range-preset-${preset.id}`}
-                  onClick={() => applyPreset(preset.id)}
-                  className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
-                    activePreset === preset.id
-                      ? 'bg-[#38BDF8] text-[#05080F]'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              id="btn-auto-follow"
-              onClick={() => setAutoFollow((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold transition ring-1 ${
-                autoFollow
-                  ? 'bg-[#34D399]/15 text-[#34D399] ring-[#34D399]/40'
-                  : 'bg-[#0D1524] text-slate-400 ring-[#1C2B45] hover:text-slate-200'
-              }`}
-              title="Automatically follow vocal or melody pitch vertically"
-            >
-              <Compass className="h-3 w-3" />
-              Auto
-            </button>
+      {/* Slim Toolbar ABOVE Canvas */}
+      {!cinemaMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2B45] bg-[#05080F] px-3 py-1.5">
+          <div
+            className="inline-flex shrink-0 rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
+            role="group"
+            aria-label="Note label format"
+          >
+            {LABEL_MODE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                id={`btn-label-mode-${opt.id}`}
+                onClick={() => handleLabelModeChange(opt.id)}
+                className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                  labelMode === opt.id
+                    ? 'bg-[#38BDF8] text-[#05080F]'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        )}
-      </div>
 
-      {/* Canvas Viewport */}
-      <div ref={containerRef} className={`relative w-full ${heightClassName}`}>
+          {showZoomControls && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]"
+                role="group"
+                aria-label="Vertical range presets"
+              >
+                {RANGE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    id={`btn-range-preset-${preset.id}`}
+                    onClick={() => applyPreset(preset.id)}
+                    className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                      activePreset === preset.id
+                        ? 'bg-[#38BDF8] text-[#05080F]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                id="btn-auto-follow"
+                onClick={() => setAutoFollow((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold ring-1 transition ${
+                  autoFollow
+                    ? 'bg-[#34D399]/15 text-[#34D399] ring-[#34D399]/40'
+                    : 'bg-[#0D1524] text-slate-400 ring-[#1C2B45] hover:text-slate-200'
+                }`}
+              >
+                <Compass className="h-3 w-3" />
+                Auto
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Canvas Runway */}
+      <div
+        ref={containerRef}
+        className={`relative w-full ${cinemaMode ? 'min-h-0 flex-1' : heightClassName}`}
+      >
         <canvas
           ref={canvasRef}
           className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
@@ -1405,13 +1262,31 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           onWheel={handleWheel}
         />
 
-        {/* Blind Mode veil overlay (strictly right of gutter) */}
+        {/* Lower-Center Lyric / Note Cue Overlay */}
+        {(cuePrimary || cueSecondary) && !blindMode && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center px-4 text-center">
+            <div className="max-w-[90%] rounded-xl bg-black/55 px-3.5 py-1.5 backdrop-blur-[2px]">
+              {cuePrimary && (
+                <p className="font-display text-[20px] font-bold leading-tight text-white drop-shadow sm:text-[23px]">
+                  {renderPrimaryCue()}
+                </p>
+              )}
+              {cueSecondary && (
+                <p className="mt-0.5 text-[14px] font-medium leading-snug text-[#7DD3FC] sm:text-[15px]">
+                  {cueSecondary}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Blind Mode veil overlay */}
         {blindMode && micStatus === 'active' && (
           <div
             className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center px-3"
             style={{ left: `${gutterCssPx}px` }}
           >
-            <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-[#38BDF8]/30 bg-[#05080F]/88 px-4 py-3 text-center backdrop-blur-md">
+            <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-[#38BDF8]/30 bg-black/85 px-4 py-3 text-center backdrop-blur-md">
               <EyeOff className="h-4.5 w-4.5 text-[#7DD3FC]" />
               <p className="text-xs font-semibold text-[#BAE6FD]">Blind Mode — Sing by Ear</p>
               <p className="text-[11px] text-slate-400">
@@ -1421,8 +1296,8 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
           </div>
         )}
 
-        {/* Small translucent pill centered strictly inside right-side plot area */}
-        {micStatus === 'idle' && !blindMode && (
+        {/* Subtle empty-state pill */}
+        {micStatus === 'idle' && !blindMode && !isRunwayMode && (
           <div
             className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center px-3"
             style={{ left: `${gutterCssPx}px` }}
@@ -1434,29 +1309,45 @@ export const PitchGraph: React.FC<PitchGraphProps> = ({
         )}
       </div>
 
-      {/* Compact Horizontal Legend Bar BELOW Canvas */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2B45] bg-[#05080F] px-3.5 py-1.5 text-[10.5px] font-medium text-slate-400">
-        <div className="flex flex-wrap items-center gap-3">
-          {hasSongCurve && (
-            <span className="inline-flex items-center gap-1.5 text-[#7DD3FC]">
-              <span className="h-2 w-3.5 rounded-full bg-[#38BDF8]/45 ring-1 ring-[#7DD3FC]/80" />
-              Target
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[#34D399]" /> ±15¢
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[#FBBF24]" /> ±35¢
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-[#F87171]" /> &gt;35¢
+      {/* Compact Legend Bar BELOW Canvas (non-cinema mode) */}
+      {!cinemaMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1C2B45] bg-[#05080F] px-3.5 py-1.5 text-[10.5px] font-medium text-slate-400">
+          <div className="flex flex-wrap items-center gap-3">
+            {isRunwayMode ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-[#38BDF8]">
+                  <span className="h-2 w-3.5 rounded-[2px] bg-[#38BDF8]" />
+                  Upcoming
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[#34D399]">
+                  <span className="h-2 w-3.5 rounded-[2px] bg-[#34D399]" />
+                  On Pitch (±28¢)
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[#E05252]">
+                  <span className="h-2 w-3.5 rounded-[2px] bg-[#E05252]" />
+                  Missed
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#34D399]" /> ±15¢
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#FBBF24]" /> ±35¢
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#F87171]" /> &gt;35¢
+                </span>
+              </>
+            )}
+          </div>
+          <span className="font-mono text-[10px] text-slate-500">
+            {midiToNoteName(MIN_GRAPH_MIDI)}–{midiToNoteName(MAX_GRAPH_MIDI)}
+            {!isRunwayMode ? ' · Drag/Pinch' : ''}
           </span>
         </div>
-        <span className="font-mono text-[10px] text-slate-500">
-          {midiToNoteName(MIN_GRAPH_MIDI)}–{midiToNoteName(MAX_GRAPH_MIDI)} · Drag/Pinch
-        </span>
-      </div>
+      )}
     </div>
   );
 };

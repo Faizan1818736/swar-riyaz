@@ -16,6 +16,9 @@ import {
   ExternalLink,
   Cpu,
   Zap,
+  Maximize2,
+  FileText,
+  Award,
 } from 'lucide-react';
 import type { PitchSample, ReferencePitchPoint } from '../types';
 import { audioEngine } from '../audio/audioEngine';
@@ -27,10 +30,66 @@ import {
 } from '../audio/pitchExtractor';
 import { extractPitchWithSwiftF0 } from '../services/swiftF0Extractor';
 import { getCentsDifference, midiToNoteName } from '../music/swaras';
+import {
+  BRICK_TOLERANCE_CENTS,
+  BrickAccuracyBuffer,
+  VocalTakeAccumulator,
+  segmentCurveToBricks,
+  type VocalTakeScore,
+} from '../services/vocalScoring';
 import { useApp } from '../context/AppContext';
 import { PitchGraph } from '../components/PitchGraph';
+import { MelodyMinimap } from '../components/MelodyMinimap';
+import { CinemaFullscreen } from '../components/CinemaFullscreen';
+import { Scorecard } from '../components/Scorecard';
 import { MicStatusBanner } from '../components/MicStatusBanner';
 import { RecorderControl } from '../components/RecorderControl';
+
+interface LyricLine {
+  timeMs: number;
+  text: string;
+}
+
+const LYRICS_STORAGE_PREFIX = 'vocalab_lyrics_v1_';
+
+function parseLrcLyrics(raw: string): LyricLine[] {
+  const lines: LyricLine[] = [];
+  const rows = raw.split(/\r?\n/);
+  for (const row of rows) {
+    const match = row.match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
+    if (!match) continue;
+    const min = Number(match[1]);
+    const sec = Number(match[2]);
+    const frac = match[3] ? Number(match[3].padEnd(3, '0')) : 0;
+    const text = match[4].trim();
+    if (!text) continue;
+    lines.push({ timeMs: (min * 60 + sec) * 1000 + frac, text });
+  }
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  return lines;
+}
+
+function loadSongLyricsRaw(fileName: string | null): string {
+  if (!fileName) return '';
+  try {
+    return window.localStorage.getItem(`${LYRICS_STORAGE_PREFIX}${fileName}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveSongLyricsRaw(fileName: string | null, raw: string): void {
+  if (!fileName) return;
+  try {
+    if (!raw.trim()) {
+      window.localStorage.removeItem(`${LYRICS_STORAGE_PREFIX}${fileName}`);
+    } else {
+      window.localStorage.setItem(`${LYRICS_STORAGE_PREFIX}${fileName}`, raw);
+    }
+  } catch {
+    // Ignore quota/access errors
+  }
+}
 
 type PitchEngineMode = 'swiftf0' | 'yin';
 type VocalRangeId = 'low' | 'high';
@@ -117,9 +176,18 @@ export const SongPracticePage: React.FC = () => {
   const [detectedSa, setDetectedSa] = useState<DetectedSaResult | null>(null);
   const [saApplied, setSaApplied] = useState(false);
 
-  // Live Match Accuracy (%) within ±25 cents
+  // Live Match Accuracy (%) within ±28 cents
   const [matchAccuracy, setMatchAccuracy] = useState<number | null>(null);
   const [inRangeNow, setInRangeNow] = useState<boolean | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [scorecard, setScorecard] = useState<VocalTakeScore | null>(null);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [lyricsRaw, setLyricsRaw] = useState('');
+  const [cueOverlay, setCueOverlay] = useState<{
+    primary: string | null;
+    progress: number | undefined;
+    secondary: string | null;
+  }>({ primary: null, progress: undefined, secondary: null });
 
   // Audio elements & Web Audio graph refs
   const vocalAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -149,6 +217,37 @@ export const SongPracticePage: React.FC = () => {
   loopBRef.current = loopB;
 
   const matchStatsRef = useRef({ hits: 0, total: 0 });
+  const accuracyBufferRef = useRef(new BrickAccuracyBuffer(60000));
+  const accumulatorRef = useRef(new VocalTakeAccumulator());
+  const lastCueKeyRef = useRef('');
+
+  // Load saved lyrics whenever a new song file is loaded
+  useEffect(() => {
+    setLyricsRaw(loadSongLyricsRaw(vocalFileName));
+  }, [vocalFileName]);
+
+  const parsedLyrics = React.useMemo(() => parseLrcLyrics(lyricsRaw), [lyricsRaw]);
+  const parsedLyricsRef = useRef(parsedLyrics);
+  parsedLyricsRef.current = parsedLyrics;
+
+  const songBricks = React.useMemo(
+    () => segmentCurveToBricks(referenceCurve, settings.rootSaMidi).bricks,
+    [referenceCurve, settings.rootSaMidi]
+  );
+  const songBricksRef = useRef(songBricks);
+  songBricksRef.current = songBricks;
+
+  useEffect(() => {
+    const durMs = Math.max(
+      durationSec * 1000,
+      songBricks.length > 0 ? songBricks[songBricks.length - 1].endMs + 1000 : 1000
+    );
+    accuracyBufferRef.current.reset(durMs);
+    accumulatorRef.current.reset();
+    matchStatsRef.current = { hits: 0, total: 0 };
+    setMatchAccuracy(null);
+    setScorecard(null);
+  }, [referenceCurve, durationSec, songBricks]);
 
   // Clean up scan jobs, audio playback, Web Audio graph nodes, and object URLs on unmount
   useEffect(() => {
@@ -534,6 +633,49 @@ export const SongPracticePage: React.FC = () => {
         if (now - lastUi > 80) {
           lastUi = now;
           setCurrentTimeSec(t);
+
+          // Update lower-center lyric / note cue overlay
+          const tMs = t * 1000;
+          const lyrics = parsedLyricsRef.current;
+          let primary: string | null = null;
+          let progress: number | undefined;
+          let secondary: string | null = null;
+
+          if (lyrics.length > 0) {
+            let idx = -1;
+            for (let i = 0; i < lyrics.length; i++) {
+              if (lyrics[i].timeMs <= tMs) idx = i;
+              else break;
+            }
+            if (idx >= 0) {
+              const curr = lyrics[idx];
+              const next = lyrics[idx + 1] ?? null;
+              primary = curr.text;
+              secondary = next ? next.text : null;
+              const lineEnd = next ? next.timeMs : curr.timeMs + 4000;
+              progress = Math.max(0, Math.min(1, (tMs - curr.timeMs) / Math.max(400, lineEnd - curr.timeMs)));
+            } else {
+              primary = lyrics[0].text;
+              progress = 0;
+              secondary = lyrics[1]?.text ?? null;
+            }
+          } else if (songBricksRef.current.length > 0) {
+            const bricks = songBricksRef.current;
+            let bIdx = bricks.findIndex((b) => tMs >= b.startMs && tMs <= b.endMs);
+            if (bIdx === -1) bIdx = bricks.findIndex((b) => b.startMs > tMs);
+            if (bIdx >= 0) {
+              const currB = bricks[bIdx];
+              const nextB = bricks[bIdx + 1];
+              primary = tMs < currB.startMs ? `Next: ${currB.westernNote}` : currB.westernNote;
+              secondary = nextB ? `Then: ${nextB.westernNote}` : null;
+            }
+          }
+
+          const key = `${primary ?? ''}|${progress !== undefined ? Math.round(progress * 20) : ''}|${secondary ?? ''}`;
+          if (key !== lastCueKeyRef.current) {
+            lastCueKeyRef.current = key;
+            setCueOverlay({ primary, progress, secondary });
+          }
         }
       }
 
@@ -544,23 +686,15 @@ export const SongPracticePage: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [bgUrl]);
 
-  // Live Match Accuracy (%) comparing user mic pitch to original singer within ±25 cents
+  // Live Match Accuracy (%) comparing user mic pitch to original singer within ±28 cents
   useEffect(() => {
     let lastUi = 0;
+    let lastAccSlice = -1;
     return subscribePitch((sample: PitchSample) => {
       if (!isPlayingRef.current || !referenceCurveRef.current) return;
-      if (sample.frequency === null) {
-        if (sample.time - lastUi > 120) {
-          lastUi = sample.time;
-          setInRangeNow(null);
-        }
-        return;
-      }
+      const tMs = referenceTimeMsRef.current;
+      const refPt = getReferencePitchAtTime(referenceCurveRef.current, tMs);
 
-      const refPt = getReferencePitchAtTime(
-        referenceCurveRef.current,
-        referenceTimeMsRef.current
-      );
       if (!refPt || refPt.frequency === null) {
         if (sample.time - lastUi > 120) {
           lastUi = sample.time;
@@ -569,20 +703,58 @@ export const SongPracticePage: React.FC = () => {
         return;
       }
 
-      const cents = Math.abs(getCentsDifference(sample.frequency, refPt.frequency));
-      const isHit = cents <= 25;
-      matchStatsRef.current.total++;
-      if (isHit) matchStatsRef.current.hits++;
+      const targetMidi = Math.round(69 + 12 * Math.log2(refPt.frequency / 440));
+      const signedCents =
+        sample.frequency !== null && sample.frequency > 0
+          ? getCentsDifference(sample.frequency, refPt.frequency)
+          : null;
+      const isHit = signedCents !== null && Math.abs(signedCents) <= BRICK_TOLERANCE_CENTS;
+
+      accuracyBufferRef.current.record(tMs, isHit);
+
+      const sliceBucket = Math.floor(tMs / 40);
+      if (sliceBucket !== lastAccSlice) {
+        lastAccSlice = sliceBucket;
+        accumulatorRef.current.addSample(targetMidi, signedCents);
+        matchStatsRef.current.total++;
+        if (isHit) matchStatsRef.current.hits++;
+      }
 
       if (sample.time - lastUi > 120) {
         lastUi = sample.time;
-        setInRangeNow(isHit);
-        setMatchAccuracy(
-          Math.round((matchStatsRef.current.hits / matchStatsRef.current.total) * 100)
-        );
+        setInRangeNow(signedCents !== null ? isHit : null);
+        if (matchStatsRef.current.total > 0) {
+          setMatchAccuracy(
+            Math.round((matchStatsRef.current.hits / matchStatsRef.current.total) * 100)
+          );
+        }
       }
     });
   }, [subscribePitch]);
+
+  const handleFinalizeSongScore = useCallback(() => {
+    if (accumulatorRef.current.getSampleCount() < 4) return;
+    const sc = accumulatorRef.current.finalize({
+      sourceId: `song-${vocalFileName ?? 'track'}`,
+      sourceType: 'song',
+      title: vocalFileName ? vocalFileName.replace(/\.[^/.]+$/, '') : 'Song Practice Take',
+      rootSaMidi: settings.rootSaMidi,
+    });
+    setScorecard(sc);
+  }, [vocalFileName, settings.rootSaMidi]);
+
+  const handleLrcFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setLyricsRaw(text);
+      saveSongLyricsRaw(vocalFileName, text);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const applyDetectedSa = () => {
     if (!detectedSa) return;
@@ -627,6 +799,7 @@ export const SongPracticePage: React.FC = () => {
           onEnded={() => {
             setIsPlaying(false);
             bgAudioRef.current?.pause();
+            handleFinalizeSongScore();
           }}
         />
       )}
@@ -888,13 +1061,209 @@ export const SongPracticePage: React.FC = () => {
         </div>
       )}
 
-      {/* Live Pitch Graph with Sky-Blue Target Capsules Overlay */}
-      <PitchGraph
-        referenceCurve={referenceCurve}
-        referenceTimeMsRef={referenceTimeMsRef}
-        defaultZoomSemitones={14}
-        heightClassName="h-[280px] sm:h-[340px]"
-      />
+      {/* Minimalist Cinema Brick Runway + Bottom Full-Track Melody Minimap */}
+      <div className="overflow-hidden rounded-2xl border border-[#1C2B45] bg-black shadow-2xl">
+        <PitchGraph
+          targetBricks={songBricks}
+          referenceCurve={referenceCurve}
+          referenceTimeMsRef={referenceTimeMsRef}
+          accuracyBufferRef={accuracyBufferRef}
+          windowMs={5200}
+          heightClassName="h-[260px] sm:h-[320px]"
+          cuePrimary={cueOverlay.primary}
+          cueProgress={cueOverlay.progress}
+          cueSecondary={cueOverlay.secondary}
+          showHud={false}
+          showZoomControls={false}
+        />
+        {songBricks.length > 0 && durationSec > 0 && (
+          <MelodyMinimap
+            bricks={songBricks}
+            durationMs={durationSec * 1000}
+            currentTimeMsRef={referenceTimeMsRef}
+            accuracyBufferRef={accuracyBufferRef}
+            visibleWindowMs={5200}
+            playheadRatio={0.25}
+            onSeek={(ms) => seekTo(ms / 1000)}
+          />
+        )}
+      </div>
+
+      {/* Quick Runway Action Strip: Fullscreen, Lyrics (.lrc), Scorecard */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            id="btn-song-fullscreen"
+            onClick={() => setFullscreenOpen(true)}
+            disabled={!vocalUrl}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-3 text-xs font-semibold text-[#7DD3FC] transition hover:bg-[#38BDF8]/20 disabled:opacity-45"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            Fullscreen
+          </button>
+
+          <button
+            type="button"
+            id="btn-song-lyrics"
+            onClick={() => setLyricsOpen((v) => !v)}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+              lyricsOpen || parsedLyrics.length > 0
+                ? 'border-[#38BDF8]/40 bg-[#0D1524] text-[#7DD3FC]'
+                : 'border-[#1C2B45] bg-[#0D1524] text-slate-300 hover:border-[#38BDF8]/40'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            {parsedLyrics.length > 0 ? `Lyrics (${parsedLyrics.length})` : 'Add Lyrics (.lrc)'}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          id="btn-song-scorecard"
+          disabled={accumulatorRef.current.getSampleCount() < 4 && !scorecard}
+          onClick={() => {
+            if (scorecard) setScorecard(null);
+            else handleFinalizeSongScore();
+          }}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#1C2B45] bg-[#0D1524] px-3 text-xs font-semibold text-slate-200 transition hover:border-[#34D399]/50 hover:text-[#34D399] disabled:opacity-40"
+        >
+          <Award className="h-3.5 w-3.5 text-[#34D399]" />
+          {scorecard ? 'Hide Scorecard' : 'Scorecard'}
+        </button>
+      </div>
+
+      {/* Optional Lightweight .lrc / Paste Lyrics Panel (stored per song in localStorage) */}
+      {lyricsOpen && (
+        <div className="studio-card rounded-2xl p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-slate-200">Synced Lyrics (.lrc)</p>
+              <p className="text-[11px] text-slate-400">
+                Paste timestamped lines like <span className="font-mono text-[#7DD3FC]">[00:12.50] Hello world</span> or import a <span className="font-mono">.lrc</span> file.
+              </p>
+            </div>
+            <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 text-[11px] font-semibold text-[#7DD3FC] hover:bg-[#38BDF8]/20">
+              Upload .lrc
+              <input type="file" accept=".lrc,.txt" onChange={handleLrcFileUpload} className="hidden" />
+            </label>
+          </div>
+          <textarea
+            rows={4}
+            value={lyricsRaw}
+            onChange={(e) => {
+              const next = e.target.value;
+              setLyricsRaw(next);
+              saveSongLyricsRaw(vocalFileName, next);
+            }}
+            placeholder="[00:04.00] First lyric line&#10;[00:08.50] Second lyric line"
+            className="mt-2.5 w-full rounded-xl border border-[#1C2B45] bg-[#05080F] p-2.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-[#38BDF8]"
+          />
+          <div className="mt-2 flex items-center justify-between text-[11px]">
+            <span className="text-slate-400">
+              {parsedLyrics.length > 0
+                ? `Parsed ${parsedLyrics.length} synced line(s) · saved locally`
+                : 'No timestamped lines yet — runway shows target notes instead.'}
+            </span>
+            {lyricsRaw && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLyricsRaw('');
+                  saveSongLyricsRaw(vocalFileName, '');
+                }}
+                className="font-semibold text-[#F87171] hover:underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Post-Take Vocal Scorecard */}
+      {scorecard && (
+        <Scorecard
+          score={scorecard}
+          onReplay={() => {
+            accuracyBufferRef.current.reset(Math.max(1000, durationSec * 1000));
+            accumulatorRef.current.reset();
+            matchStatsRef.current = { hits: 0, total: 0 };
+            setMatchAccuracy(null);
+            setScorecard(null);
+            seekTo(0);
+            void togglePlay();
+          }}
+          onClose={() => setScorecard(null)}
+        />
+      )}
+
+      {/* Fullscreen Horizontal (Landscape) Cinema Mode */}
+      <CinemaFullscreen
+        open={fullscreenOpen}
+        title={vocalFileName ? vocalFileName.replace(/\.[^/.]+$/, '') : 'Song Practice'}
+        onExit={() => setFullscreenOpen(false)}
+        controls={
+          <>
+            <span className="rounded-lg bg-[#0D1524] px-2 py-1 font-mono text-[11px] font-semibold text-[#34D399] ring-1 ring-[#1C2B45]">
+              {matchAccuracy !== null ? `${matchAccuracy}% On Pitch` : '—'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void togglePlay()}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#38BDF8] px-2.5 text-[11px] font-semibold text-[#05080F]"
+            >
+              {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+            <div className="inline-flex rounded-lg bg-[#0D1524] p-0.5 ring-1 ring-[#1C2B45]">
+              {SPEED_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setSpeed(opt)}
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    speed === opt ? 'bg-[#38BDF8] text-[#05080F]' : 'text-slate-400'
+                  }`}
+                >
+                  {opt.toFixed(opt === 0.75 ? 2 : 1)}x
+                </button>
+              ))}
+            </div>
+          </>
+        }
+      >
+        {({ rotated }) => (
+          <>
+            <div className="min-h-0 flex-1">
+              <PitchGraph
+                targetBricks={songBricks}
+                referenceCurve={referenceCurve}
+                referenceTimeMsRef={referenceTimeMsRef}
+                accuracyBufferRef={accuracyBufferRef}
+                windowMs={5200}
+                cinemaMode
+                rotated={rotated}
+                cuePrimary={cueOverlay.primary}
+                cueProgress={cueOverlay.progress}
+                cueSecondary={cueOverlay.secondary}
+              />
+            </div>
+            {songBricks.length > 0 && durationSec > 0 && (
+              <MelodyMinimap
+                bricks={songBricks}
+                durationMs={durationSec * 1000}
+                currentTimeMsRef={referenceTimeMsRef}
+                accuracyBufferRef={accuracyBufferRef}
+                visibleWindowMs={5200}
+                playheadRatio={0.25}
+                onSeek={(ms) => seekTo(ms / 1000)}
+                rotated={rotated}
+              />
+            )}
+          </>
+        )}
+      </CinemaFullscreen>
 
       {/* Playback, Speed & A-B Loop Deck */}
       <div className="studio-card rounded-2xl p-4">

@@ -92,34 +92,34 @@ function seq(swaras: string[], holdSec: number, hint?: string): LessonStep[] {
 export const COURSE_CHAPTERS: CourseChapter[] = [
   {
     id: 1,
-    title: 'Chapter 1 — Core Notes: Sa to Pa',
-    subtitle: 'Hold & Lock the lower half of the octave',
+    title: 'Stage 1 — Pitch Lock & Core Notes',
+    subtitle: 'Anchor steadily from Root through the 5th (Sa to Pa)',
   },
   {
     id: 2,
-    title: 'Chapter 2 — Upper Scale: Dha to Taar Sa',
-    subtitle: 'Open your voice cleanly into the top octave',
+    title: 'Stage 2 — Full Octave & High Control',
+    subtitle: '6th, 7th, High Root & full 8-note scale (Dha to Taar Sa)',
   },
   {
     id: 3,
-    title: 'Chapter 3 — Mandra (Low-Octave Kharaj)',
-    subtitle: 'Warm chest resonance below Madhya Sa',
-    note: 'Sing softly with relaxed throat — stop immediately if your throat feels strained.',
+    title: 'Stage 3 — Smooth Glides & Breath Control',
+    subtitle: 'Relaxed low-octave control & connected Mandra / Kharaj breath holds',
+    note: 'Sing softly with a relaxed throat — stop immediately if your throat feels strained.',
   },
   {
     id: 4,
-    title: 'Chapter 4 — Beginner Alankars',
-    subtitle: 'Flowing classical patterns for vocal agility',
+    title: 'Stage 4 — Vocal Agility & Speed Runs',
+    subtitle: '2-, 3-, and 4-note patterns & ladders (Alankars)',
   },
   {
     id: 5,
-    title: 'Chapter 5 — Intervals & Ear Jumps',
-    subtitle: 'Leap accurately without sliding flat or sharp',
+    title: 'Stage 5 — Ear Jumps & Melodic Intervals',
+    subtitle: '5ths, triads, alternating 3rds & clean octave leaps',
   },
   {
     id: 6,
-    title: 'Chapter 6 — Komal & Tivra Swaras',
-    subtitle: '12-note intro through Bhairav, Kafi & Yaman',
+    title: 'Stage 6 — 12-Note Expression Scales',
+    subtitle: 'Minor, romantic, bright & half-step scales (Komal & Tivra)',
   },
 ];
 
