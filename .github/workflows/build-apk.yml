@@ -15,19 +15,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       - name: Compute Bundle ID
         id: meta
@@ -81,15 +82,49 @@ jobs:
             fi
           fi
 
+      - name: Configure Gradle Maven Central mirror (avoid HTTP 429)
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+          def rewriteRepo = { repo ->
+            if (repo instanceof MavenArtifactRepository) {
+              def u = repo.url.toString()
+              if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                repo.setUrl(new URI(mirrorUrl))
+              }
+            }
+          }
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories.all(rewriteRepo)
+          }
+          gradle.allprojects { proj ->
+            proj.buildscript.repositories.all(rewriteRepo)
+            proj.repositories.all(rewriteRepo)
+          }
+          EOF
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x android/gradlew
+
       - name: Build Debug APK
         working-directory: android
         shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          for attempt in 1 2 3; do
+            echo "Gradle assembleDebug attempt $attempt/3"
+            if ./gradlew assembleDebug --max-workers=2 -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 15))
+            fi
+          done
+          exit 1
 
       - name: Publish GitHub Release (APK + OTA Bundle)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.bundle_id }}
           name: SwarRiyaz ${{ steps.meta.outputs.bundle_id }}
