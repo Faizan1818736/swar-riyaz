@@ -26,6 +26,9 @@ function stripOrtImportQueryPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), basicSsl(), stripOrtImportQueryPlugin()],
+  worker: {
+    format: 'es',
+  },
   optimizeDeps: {
     exclude: ['onnxruntime-web'],
   },

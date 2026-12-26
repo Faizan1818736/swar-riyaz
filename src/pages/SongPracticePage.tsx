@@ -29,11 +29,15 @@ import type { PitchSample, ReferencePitchPoint } from '../types';
 import { audioEngine } from '../audio/audioEngine';
 import {
   detectRootSaFromCurve,
-  extractPitchCurve,
+  extractPitchCurveFromMono,
   getReferencePitchAtTime,
   type DetectedSaResult,
 } from '../audio/pitchExtractor';
-import { extractPitchWithSwiftF0 } from '../services/swiftF0Extractor';
+import {
+  SWIFTF0_SAMPLE_RATE,
+  extractPitchWithSwiftF0FromMono,
+  resampleToMono16k,
+} from '../services/swiftF0Extractor';
 import { getCentsDifference, getSwaraForMidi, midiToNoteName } from '../music/swaras';
 import {
   BRICK_TOLERANCE_CENTS,
@@ -251,8 +255,9 @@ export const SongPracticePage: React.FC = () => {
   const voicePolishRef = useRef<VoicePolishChain | null>(null);
   const brickGuideRef = useRef<BrickGuideSynth>(new BrickGuideSynth());
 
-  const rawVocalBufferRef = useRef<AudioBuffer | null>(null);
+  const cachedMono16kRef = useRef<Float32Array | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
+  const lastProgressUiRef = useRef<{ val: number; at: number }>({ val: -1, at: 0 });
 
   const vocalUrlRef = useRef<string | null>(null);
   vocalUrlRef.current = vocalUrl;
@@ -541,14 +546,32 @@ export const SongPracticePage: React.FC = () => {
         URL.revokeObjectURL(reviewUrlRef.current);
         reviewUrlRef.current = null;
       }
+      cachedMono16kRef.current = null;
     };
   }, []);
 
-  // Offline pitch curve scan helper (SwiftF0 AI default with visible fallback status to Fast YIN)
+  const reportScanProgress = useCallback((p: number, force = false) => {
+    const clamped = Math.max(0, Math.min(1, p));
+    const now = performance.now();
+    const prev = lastProgressUiRef.current;
+    if (force || clamped >= 0.999 || Math.abs(clamped - prev.val) >= 0.03 || now - prev.at >= 250) {
+      lastProgressUiRef.current = { val: clamped, at: now };
+      setScanProgress(clamped);
+    }
+  }, []);
+
+  const handleCancelScan = useCallback(() => {
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    setIsScanning(false);
+    setScanProgress(0);
+    setScanError('Scan canceled. You can switch to Fast YIN or re-run SwiftF0 AI anytime.');
+  }, []);
+
+  // Offline pitch curve scan helper (SwiftF0 AI Web Worker default, Fast YIN on cached 16kHz PCM)
   const runExtraction = useCallback(
     async (
-      buffer: AudioBuffer,
-      useVocalFilter: boolean,
+      mono16k: Float32Array,
       engine: PitchEngineMode = pitchEngine,
       rangeId: VocalRangeId = vocalRange
     ) => {
@@ -557,18 +580,18 @@ export const SongPracticePage: React.FC = () => {
       scanAbortRef.current = controller;
 
       const range = VOCAL_RANGES[rangeId];
+      lastProgressUiRef.current = { val: -1, at: 0 };
       setIsScanning(true);
-      setScanProgress(0);
+      reportScanProgress(0, true);
       setScanError(null);
       setSaApplied(false);
 
       const runYin = async (label: string) => {
         setActiveEngineLabel(label);
-        const rawCurve = await extractPitchCurve(buffer, {
-          vocalFilter: useVocalFilter,
+        const rawCurve = await extractPitchCurveFromMono(mono16k, SWIFTF0_SAMPLE_RATE, {
           hopMs: 25,
           signal: controller.signal,
-          onProgress: (p) => setScanProgress(p),
+          onProgress: (p) => reportScanProgress(p),
         });
         if (controller.signal.aborted) return null;
 
@@ -599,11 +622,11 @@ export const SongPracticePage: React.FC = () => {
         if (engine === 'swiftf0') {
           try {
             setActiveEngineLabel('SwiftF0 AI');
-            finalCurve = await extractPitchWithSwiftF0(buffer, {
+            finalCurve = await extractPitchWithSwiftF0FromMono(mono16k, {
               fmin: range.fmin,
               fmax: range.fmax,
               signal: controller.signal,
-              onProgress: (p) => setScanProgress(p),
+              onProgress: (p) => reportScanProgress(p),
             });
             if (!controller.signal.aborted) {
               setEngineStatus({ kind: 'swiftf0' });
@@ -613,12 +636,12 @@ export const SongPracticePage: React.FC = () => {
             const reason = formatShortErrorReason(err);
             console.warn('[SwiftF0] Falling back to YIN:', err);
             setEngineStatus({ kind: 'fallback', reason });
-            setScanProgress(0);
+            reportScanProgress(0, true);
             finalCurve = await runYin(`Fallback: YIN (${reason})`);
           }
         } else {
           setEngineStatus({ kind: 'yin' });
-          finalCurve = await runYin(useVocalFilter ? 'Fast YIN (300–3400 Hz)' : 'Fast YIN');
+          finalCurve = await runYin(vocalFilterOnRef.current ? 'Fast YIN (Filtered)' : 'Fast YIN');
         }
 
         if (controller.signal.aborted || !finalCurve) return;
@@ -636,20 +659,20 @@ export const SongPracticePage: React.FC = () => {
         if (!controller.signal.aborted) setIsScanning(false);
       }
     },
-    [pitchEngine, vocalRange]
+    [pitchEngine, vocalRange, reportScanProgress]
   );
 
   const handleEngineChange = (nextEngine: PitchEngineMode) => {
     setPitchEngine(nextEngine);
-    if (rawVocalBufferRef.current) {
-      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, nextEngine, vocalRange);
+    if (cachedMono16kRef.current) {
+      void runExtraction(cachedMono16kRef.current, nextEngine, vocalRange);
     }
   };
 
   const handleVocalRangeChange = (nextRange: VocalRangeId) => {
     setVocalRange(nextRange);
-    if (rawVocalBufferRef.current) {
-      void runExtraction(rawVocalBufferRef.current, vocalFilterOn, pitchEngine, nextRange);
+    if (cachedMono16kRef.current) {
+      void runExtraction(cachedMono16kRef.current, pitchEngine, nextRange);
     }
   };
 
@@ -687,7 +710,7 @@ export const SongPracticePage: React.FC = () => {
     setActiveStem('original');
     referenceTimeMsRef.current = 0;
 
-    rawVocalBufferRef.current = null;
+    cachedMono16kRef.current = null;
     setReferenceCurve(null);
     setDetectedSa(null);
     setSaApplied(false);
@@ -697,22 +720,24 @@ export const SongPracticePage: React.FC = () => {
     setInRangeNow(null);
     setRecordError(null);
 
-    // Clear graph cache reference if element URL changes (actual <audio> element stays mounted cleanly via WeakMap)
     if (vocalUrlRef.current) URL.revokeObjectURL(vocalUrlRef.current);
     const nextUrl = URL.createObjectURL(file);
     setVocalUrl(nextUrl);
     setVocalFileName(file.name);
     setScanError(null);
     setIsScanning(true);
-    setScanProgress(0.05);
+    reportScanProgress(0.02, true);
 
     try {
+      // Reuse single AudioContext, decode once, resample to compact 16 kHz mono PCM,
+      // and immediately release the heavy stereo AudioBuffer so mobile RAM stays flat.
       const ctx = await audioEngine.ensureContext();
       const arrayBuf = await file.arrayBuffer();
       const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
-      rawVocalBufferRef.current = audioBuf;
       setDurationSec(Number.isFinite(audioBuf.duration) ? audioBuf.duration : 0);
-      await runExtraction(audioBuf, vocalFilterOn);
+      const mono16k = await resampleToMono16k(audioBuf);
+      cachedMono16kRef.current = mono16k;
+      await runExtraction(mono16k, pitchEngine, vocalRange);
     } catch {
       setIsScanning(false);
       setScanError('Could not decode audio. Try an MP3 or WAV file.');
@@ -738,8 +763,8 @@ export const SongPracticePage: React.FC = () => {
   const toggleVocalFilter = () => {
     const next = !vocalFilterOn;
     setVocalFilterOn(next);
-    if (rawVocalBufferRef.current) {
-      void runExtraction(rawVocalBufferRef.current, next);
+    if (cachedMono16kRef.current && pitchEngine === 'yin') {
+      void runExtraction(cachedMono16kRef.current, 'yin', vocalRange);
     }
   };
 
@@ -1643,14 +1668,36 @@ export const SongPracticePage: React.FC = () => {
         <div className="glass-card rounded-2xl px-4 py-3">
           {isScanning ? (
             <div>
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-2 font-medium text-[var(--accent-secondary)]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   Scanning pitch with {activeEngineLabel}…
                 </span>
-                <span className="tabular-nums font-mono text-[var(--text-secondary)]">
-                  {Math.round(scanProgress * 100)}%
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="tabular-nums font-mono text-[var(--text-secondary)]">
+                    {Math.round(scanProgress * 100)}%
+                  </span>
+                  {pitchEngine === 'swiftf0' && cachedMono16kRef.current && (
+                    <button
+                      type="button"
+                      id="btn-switch-fast-yin"
+                      onClick={() => handleEngineChange('yin')}
+                      className="glass-pill inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold text-[var(--accent-secondary)] transition hover:border-[var(--accent-primary)]/55"
+                    >
+                      <Zap className="h-3 w-3" />
+                      Fast YIN
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    id="btn-cancel-scan"
+                    onClick={handleCancelScan}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--brick-miss)]/40 bg-[var(--brick-miss-soft)] px-2.5 text-[11px] font-semibold text-[var(--brick-miss)] transition hover:border-[var(--brick-miss)]/70"
+                  >
+                    <X className="h-3 w-3" />
+                    Cancel Scan
+                  </button>
+                </div>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50">
                 <div
@@ -1658,6 +1705,9 @@ export const SongPracticePage: React.FC = () => {
                   style={{ width: `${Math.round(scanProgress * 100)}%` }}
                 />
               </div>
+              <p className="mt-1.5 text-[10.5px] text-[var(--text-muted)]">
+                Running off the UI thread so playback and controls stay responsive.
+              </p>
             </div>
           ) : scanError ? (
             <p className="text-xs text-[var(--brick-miss)]">{scanError}</p>

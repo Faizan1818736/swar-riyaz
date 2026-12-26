@@ -117,6 +117,8 @@ interface AppContextValue {
   latestPitchRef: React.MutableRefObject<PitchSample>;
   subscribePitch: (listener: PitchFrameListener) => () => void;
   clearPitchHistory: () => void;
+  cinemaFullscreen: boolean;
+  setCinemaFullscreen: (open: boolean) => void;
 }
 
 const EMPTY_SAMPLE: PitchSample = {
@@ -147,6 +149,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [talaPlaying, setTalaPlaying] = useState(false);
   const [talaBeat, setTalaBeat] = useState(0);
   const [talaBol, setTalaBol] = useState('');
+  const [cinemaFullscreen, setCinemaFullscreen] = useState(false);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -431,6 +434,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       latestPitchRef,
       subscribePitch,
       clearPitchHistory,
+      cinemaFullscreen,
+      setCinemaFullscreen,
     }),
     [
       settings,
@@ -462,6 +467,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveLessonScore,
       subscribePitch,
       clearPitchHistory,
+      cinemaFullscreen,
     ]
   );
 

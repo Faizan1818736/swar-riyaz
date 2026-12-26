@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Minimize2 } from 'lucide-react';
+import { useApp } from '../context/AppContext';
 
 interface CinemaFullscreenProps {
   open: boolean;
@@ -12,10 +14,11 @@ interface CinemaFullscreenProps {
 }
 
 /**
- * Pure-black Fullscreen Horizontal (Landscape) Cinema Mode wrapper.
- * Attempts native requestFullscreen() + screen.orientation.lock('landscape').
- * If the viewport stays portrait (auto-rotate off or WebView blocks lock),
- * smoothly rotates the overlay 90deg via CSS so horizontal mode always works.
+ * Top-level portal Fullscreen Horizontal (Landscape) Cinema Mode wrapper.
+ * Renders directly inside document.body at z-[200] with bg-[#09090B], hides the
+ * outer app chrome & bottom navigation dock via AppContext, respects
+ * env(safe-area-inset-*) in both native landscape and CSS 90deg fallback, and
+ * safely locks/unlocks screen orientation on Android Capacitor.
  */
 export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
   open,
@@ -24,12 +27,18 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
   controls,
   children,
 }) => {
+  const { setCinemaFullscreen } = useApp();
   const [isPortraitViewport, setIsPortraitViewport] = useState(
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCinemaFullscreen(false);
+      return;
+    }
+
+    setCinemaFullscreen(true);
 
     const updateOrientation = () => {
       setIsPortraitViewport(window.innerHeight > window.innerWidth);
@@ -72,6 +81,7 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      setCinemaFullscreen(false);
       window.removeEventListener('resize', updateOrientation);
       window.removeEventListener('orientationchange', updateOrientation);
       window.removeEventListener('keydown', handleKeyDown);
@@ -96,11 +106,18 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
         // Ignore
       }
     };
-  }, [open, onExit]);
+  }, [open, onExit, setCinemaFullscreen]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  const rotatedStyle: React.CSSProperties = isPortraitViewport
+  // Map physical device safe-area insets cleanly for both native landscape
+  // and 90deg clockwise CSS-rotated fallback (rotate(90deg) translateY(-100%)).
+  // When rotated 90deg CW:
+  //   physical top (status bar / notch)   -> rotated RIGHT edge
+  //   physical bottom (gesture bar)       -> rotated LEFT edge
+  //   physical left                       -> rotated TOP edge
+  //   physical right                      -> rotated BOTTOM edge
+  const containerStyle: React.CSSProperties = isPortraitViewport
     ? {
         position: 'fixed',
         top: 0,
@@ -109,22 +126,30 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
         height: '100dvw',
         transform: 'rotate(90deg) translateY(-100%)',
         transformOrigin: 'top left',
+        paddingTop: 'env(safe-area-inset-left, 0px)',
+        paddingBottom: 'env(safe-area-inset-right, 0px)',
+        paddingLeft: 'env(safe-area-inset-bottom, 0px)',
+        paddingRight: 'env(safe-area-inset-top, 0px)',
       }
     : {
         position: 'fixed',
         inset: 0,
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
       };
 
-  return (
+  const overlay = (
     <div
-      style={rotatedStyle}
-      className="z-50 flex flex-col overflow-hidden bg-black text-slate-100"
+      style={containerStyle}
+      className="fixed z-[200] flex flex-col overflow-hidden bg-[#09090B] text-slate-100"
       role="dialog"
       aria-modal="true"
       aria-label={`${title} fullscreen cinema mode`}
     >
       {/* Minimal Top Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-black/95 px-3 py-1.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#09090B]/95 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)]" />
           <span className="truncate font-display text-xs font-bold tracking-tight text-[var(--text-primary)] sm:text-sm">
@@ -132,13 +157,13 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {controls}
           <button
             type="button"
             id="btn-exit-fullscreen"
             onClick={onExit}
-            className="btn-studio-secondary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
+            className="btn-studio-secondary inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
             title="Exit fullscreen"
           >
             <Minimize2 className="h-3.5 w-3.5" />
@@ -153,4 +178,6 @@ export const CinemaFullscreen: React.FC<CinemaFullscreenProps> = ({
       </div>
     </div>
   );
+
+  return createPortal(overlay, document.body);
 };

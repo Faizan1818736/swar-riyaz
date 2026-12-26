@@ -13,7 +13,7 @@ import { applyOtaUpdate, checkForOtaUpdate, initLiveUpdate } from './services/ot
 const AppShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('riyaz');
   const [otaReady, setOtaReady] = useState(false);
-  const { settings, micStatus, tanpuraPlaying, talaPlaying } = useApp();
+  const { settings, micStatus, tanpuraPlaying, talaPlaying, cinemaFullscreen } = useApp();
   const classical = settings.showClassicalTerms;
 
   const navItems: Array<{
@@ -60,10 +60,10 @@ const AppShell: React.FC = () => {
   return (
     <div className="relative flex min-h-dvh bg-[var(--bg-base)] text-[var(--text-primary)]">
       {/* Static GPU-light ambient glows so frosted glass refracts color across all 4 themes */}
-      <div className="ambient-backdrop" aria-hidden="true" />
+      {!cinemaFullscreen && <div className="ambient-backdrop" aria-hidden="true" />}
 
       {/* Desktop Frosted Glass Sidebar */}
-      <aside className="glass-dock relative z-10 hidden w-64 shrink-0 flex-col rounded-none border-y-0 border-l-0 p-4 lg:flex">
+      <aside className={`glass-dock relative z-10 w-64 shrink-0 flex-col rounded-none border-y-0 border-l-0 p-4 ${cinemaFullscreen ? 'hidden' : 'hidden lg:flex'}`}>
         <div className="flex items-center gap-3 px-2 py-2">
           <img
             src="/icons/icon.svg"
@@ -169,6 +169,7 @@ const AppShell: React.FC = () => {
       {/* Main Content Area */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         {/* Sticky Frosted Glass Mobile Header */}
+        {!cinemaFullscreen && (
         <header className="glass-dock pt-safe sticky top-0 z-20 flex items-center justify-between rounded-none border-x-0 border-t-0 px-4 py-2.5 lg:hidden">
           <div className="flex items-center gap-2.5">
             <img src="/icons/icon.svg" alt="VocaLab" className="h-7 w-7 rounded-lg" />
@@ -192,9 +193,10 @@ const AppShell: React.FC = () => {
             </span>
           </div>
         </header>
+        )}
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pb-28 pt-4 sm:px-6 sm:pt-6 lg:pb-8">
-          {otaReady && (
+        <main className={`mx-auto w-full max-w-5xl flex-1 px-3.5 pt-4 sm:px-6 sm:pt-6 ${cinemaFullscreen ? 'pb-0' : 'pb-28 lg:pb-8'}`}>
+          {otaReady && !cinemaFullscreen && (
             <div className="glass-card mb-3 flex items-center justify-between gap-2 rounded-xl border-[var(--brick-hit)]/40 px-3 py-2 text-xs text-[var(--text-primary)]">
               <button
                 type="button"
@@ -224,6 +226,7 @@ const AppShell: React.FC = () => {
       </div>
 
       {/* Floating Frosted Glass Bottom Dock (mobile) */}
+      {!cinemaFullscreen && (
       <div
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 lg:hidden"
         style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 0.7rem)' }}
@@ -258,6 +261,7 @@ const AppShell: React.FC = () => {
           })}
         </nav>
       </div>
+      )}
     </div>
   );
 };

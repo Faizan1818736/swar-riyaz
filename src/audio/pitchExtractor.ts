@@ -69,25 +69,19 @@ function toMonoSamples(buffer: AudioBuffer): Float32Array {
 }
 
 /**
- * Offline-scans an AudioBuffer every 25ms using our native YinPitchDetector
- * and yields back to the event loop in chunks so mobile UI stays responsive.
+ * Offline-scans a mono Float32Array every `hopMs` (default 25ms) using our native
+ * YinPitchDetector with short event-loop yields and throttled progress updates.
  */
-export async function extractPitchCurve(
-  rawBuffer: AudioBuffer,
+export async function extractPitchCurveFromMono(
+  mono: Float32Array,
+  sampleRate: number,
   options: ExtractPitchOptions = {}
 ): Promise<ReferencePitchPoint[]> {
   const hopMs = options.hopMs ?? 25;
-  const vocalFilter = options.vocalFilter ?? false;
   const onProgress = options.onProgress;
   const signal = options.signal;
 
-  const workingBuffer = vocalFilter ? await applyVocalBandpass(rawBuffer) : rawBuffer;
-  if (signal?.aborted) return [];
-
-  const mono = toMonoSamples(workingBuffer);
-  const sampleRate = workingBuffer.sampleRate;
-
-  const frameSize = 2048;
+  const frameSize = sampleRate <= 22050 ? 1024 : 2048;
   const hopSamples = Math.max(1, Math.round((hopMs / 1000) * sampleRate));
   const totalFrames = Math.max(1, Math.floor((mono.length - frameSize) / hopSamples));
 
@@ -106,7 +100,19 @@ export async function extractPitchCurve(
   const points: ReferencePitchPoint[] = [];
   const sliceBuf = new Float32Array(frameSize);
 
-  const CHUNK_FRAMES = 140;
+  const CHUNK_FRAMES = 90;
+  let lastProgressVal = -1;
+  let lastProgressAt = 0;
+  const emitProgress = (p: number) => {
+    if (!onProgress) return;
+    const now = performance.now();
+    if (p >= 0.999 || Math.abs(p - lastProgressVal) >= 0.04 || now - lastProgressAt >= 200) {
+      lastProgressVal = p;
+      lastProgressAt = now;
+      onProgress(p);
+    }
+  };
+
   for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
     if (signal?.aborted) return [];
 
@@ -121,14 +127,29 @@ export async function extractPitchCurve(
       clarity: result.clarity,
     });
 
-    if (frameIdx % CHUNK_FRAMES === 0) {
-      onProgress?.(frameIdx / totalFrames);
+    if (frameIdx > 0 && frameIdx % CHUNK_FRAMES === 0) {
+      emitProgress(frameIdx / totalFrames);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
 
-  onProgress?.(1);
+  emitProgress(1);
   return points;
+}
+
+/**
+ * Offline-scans an AudioBuffer every 25ms using our native YinPitchDetector
+ * and yields back to the event loop in chunks so mobile UI stays responsive.
+ */
+export async function extractPitchCurve(
+  rawBuffer: AudioBuffer,
+  options: ExtractPitchOptions = {}
+): Promise<ReferencePitchPoint[]> {
+  const vocalFilter = options.vocalFilter ?? false;
+  const workingBuffer = vocalFilter ? await applyVocalBandpass(rawBuffer) : rawBuffer;
+  if (options.signal?.aborted) return [];
+  const mono = toMonoSamples(workingBuffer);
+  return extractPitchCurveFromMono(mono, workingBuffer.sampleRate, options);
 }
 
 /**
